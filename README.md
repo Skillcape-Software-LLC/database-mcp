@@ -1,24 +1,33 @@
 # database-mcp
 
-A controlled MCP gateway giving Claude Code **safe, auditable** database access scoped strictly to **local development and testing** environments. It seeds, resets, and queries local dev databases without ever putting production data at risk.
+A controlled MCP gateway giving Claude Code **safe, permission-gated** SQL Server access scoped strictly to **local development and testing** environments. It runs ad-hoc queries, commands, and stored procedures against local dev databases without ever putting production data at risk.
 
 The server is a generic "dumb executor": it holds **no** project connection config. Each project passes its own context per request; the project's environment files remain the single source of truth.
 
 ## Status
 
-Under active construction. See `CLAUDE.md` → *Build Milestones*. Currently building **M1**: MCP core + config loaders + PostgreSQL adapter + target-host permission gate.
+Under active construction. See `CLAUDE.md` → *Build Milestones*. Currently building **M1**: MCP core + config loaders + SQL Server adapter + permission gate.
 
 ## Quick start (dev)
 
 ```bash
 npm install
-npm run db:up      # start containerized dev databases (docker/docker-compose.yml)
-npm run dev        # run the server from source over stdio
+npm run db:up      # optional: start a containerized local SQL Server (docker/docker-compose.yml)
+                    # skip this if you already have a local SQL Server instance
+npm run dev         # run the server from source over stdio
 ```
+
+## Tools
+
+- **`execute_query`** — read-only `SELECT`. Works against local or remote targets (remote per `REMOTE_TARGET_POLICY`). Statements containing write-shaped keywords (`INSERT`/`UPDATE`/`DELETE`/`CREATE`/…) are rejected.
+- **`execute_command`** — `INSERT`/`UPDATE`/`DELETE`/DDL. **Local-only, no exceptions.**
+- **`execute_stored_procedure`** — named stored procedure + params. **Local-only, no exceptions** — a procedure's effects can't be statically classified, so it's always treated as a write.
+
+There is no separate seed or reset tool — seed/reset your local dev database with ordinary `execute_command` calls.
 
 ## Safety model in one line
 
-Write operations are permitted **only** when the resolved connection target is local (localhost / loopback / RFC 1918 private range). Any remote target is read-only or denied — remote writes are never allowed. See `CLAUDE.md` → *Permission Gate*.
+`execute_query` may run anywhere; `execute_command` and `execute_stored_procedure` run **only** when the resolved connection target is local (localhost / loopback / RFC 1918 private range) — never remote, regardless of configuration. See `CLAUDE.md` → *Permission Gate*.
 
 ## Registering with Claude Code
 

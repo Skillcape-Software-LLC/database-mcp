@@ -1,6 +1,6 @@
 # database-mcp
 
-A controlled MCP gateway that gives Claude Code **safe, auditable** database access scoped strictly to **local development and testing** environments — enabling seeding, resetting, and query automation without exposing production data to risk. It is a generic "dumb executor": it holds **no** project-specific connection config. Each project passes its own context per request; per-project environment files remain the single source of truth.
+A controlled MCP gateway that gives Claude Code **safe, permission-gated** SQL Server access scoped strictly to **local development and testing** environments — enabling ad-hoc queries, commands, and stored-procedure execution without exposing production data to risk. It is a generic "dumb executor": it holds **no** project-specific connection config. Each project passes its own context per request; per-project environment files remain the single source of truth.
 
 > **Design authority:** the full rationale lives in the implementation guide at
 > `C:\Users\chad\Repos\Claude\guides\mcp-database-server-implementation-guide.md`.
@@ -10,9 +10,10 @@ A controlled MCP gateway that gives Claude Code **safe, auditable** database acc
 
 - **Runtime:** Node.js 18+ (global `fetch`), ES modules (`"type": "module"`).
 - **Language:** TypeScript 5.6, `strict` mode, `module`/`moduleResolution` = `NodeNext`, target ES2022, emits to `dist/`.
-- **Key dependencies:** `@modelcontextprotocol/sdk` ^1.18 (MCP server + stdio transport), `zod` ^3.23 (input schemas), `dotenv` ^16.4 (server config). Adapters add their own drivers: `pg` (PostgreSQL, v1); `mssql` (SQL Server) and `firebase-admin` (Firestore emulator) land in later milestones. Dev: `tsx`, `typescript`, `@types/*`.
+- **Key dependencies:** `@modelcontextprotocol/sdk` ^1.18 (MCP server + stdio transport), `zod` ^3.23 (input schemas), `dotenv` ^16.4 (server config), `mssql` (SQL Server driver — the **only** adapter target for now). Dev: `tsx`, `typescript`, `@types/*`.
 - **Transport:** stdio (primary — the server runs as a local subprocess launched by Claude Code). An HTTP transport may be added for parity with `eigenfocus-mcp`, but the security model does **not** depend on it. In stdio mode `stdout` is reserved for the MCP protocol; **all diagnostics always go to `stderr`**.
 - **No database config is baked in.** Connection details are resolved per request from a project's `.mcp-db.json` + `.env` (see *Per-Project Config* below).
+- **No audit logging.** This server does not keep a query history or audit trail — only startup/fatal diagnostics go to stderr. If a compliance need for audit logging emerges later, that is a new decision, not an implicit v1 feature.
 
 ## Commands
 
@@ -21,17 +22,17 @@ A controlled MCP gateway that gives Claude Code **safe, auditable** database acc
 - `npm run dev` — run from source with `tsx src/index.ts` (no build step).
 - `npm start` — run the compiled `dist/index.js`.
 - `npm run inspect` — build, then launch the MCP Inspector against the server.
-- `npm run db:up` / `npm run db:down` — start/stop the containerized dev databases (`docker/docker-compose.yml`).
+- `npm run db:up` / `npm run db:down` — **optional.** Start/stop a containerized local SQL Server (`docker/docker-compose.yml`) for developers who don't already have one running. If you already run SQL Server locally (Docker, a named instance, whatever), just point your project's `.mcp-db.json` at it — the compose file is a convenience, not a requirement.
 
 ### Test, Lint & Format
 No test runner, linter, or formatter is configured. Type-checking via `tsc` (`npm run build`) is the only automated gate. Match this — do not introduce a test framework without being asked.
 
 ### Config
-- Server config comes from `.env` (git-ignored; copy `.env.example`): `MCP_TRANSPORT`, `REMOTE_TARGET_POLICY`, and (later) `AUDIT_LOG_DIR`/`AUDIT_RETENTION_DAYS`. Loaded once in `main()` and validated at startup.
+- Server config comes from `.env` (git-ignored; copy `.env.example`): `MCP_TRANSPORT`, `REMOTE_TARGET_POLICY`. Loaded once in `main()` and validated at startup.
 
 ## Project Conventions
 
-> Modeled on the sibling `eigenfocus-mcp` server so the two feel like one codebase. Where this server necessarily differs (multiple DB adapters instead of one HTTP client; a permission gate; per-request project config), the divergence is called out.
+> Modeled on the sibling `eigenfocus-mcp` server so the two feel like one codebase. Where this server necessarily differs (a permission gate; per-request project config), the divergence is called out.
 
 ### Architecture at a glance
 
@@ -39,35 +40,44 @@ No test runner, linter, or formatter is configured. Type-checking via `tsc` (`np
 Claude Code ──(project, configPath, database, operation)──► MCP core (stdio)
                                                               │
    src/config.ts .......... server-level config, fails fast at startup
-   src/tools/ ............. execute_query · reset_database · seed_data
+   src/tools/ ............. execute_query · execute_command · execute_stored_procedure
    src/config/projectConfig.ts . resolves .mcp-db.json + .env → ConnectionContext
-   src/permission/ ....... target-host gate (local → writable, remote → read-only/deny)
-   src/adapters/ ......... DatabaseAdapter interface + Postgres/SqlServer/Firestore + registry
+   src/permission/ ....... target-host + tool-eligibility gate
+   src/adapters/ ......... DatabaseAdapter interface + SqlServerAdapter + registry
 ```
 
 ### Feature Placement
 
-A "feature" is either **a tool** (`src/tools/<name>.ts`) or **an adapter** (`src/adapters/<Name>Adapter.ts`). Tool modules each export one `registerXxxTools(server, deps)` and are wired through the barrel `src/tools/index.ts`. Adapters implement the shared `DatabaseAdapter` interface (`src/adapters/DatabaseAdapter.ts`) and are constructed via `src/adapters/registry.ts` (`makeAdapter(kind)`) — adding a database type is a new adapter file + one registry line, with **zero** changes to tools or core. Infra files off-limits for per-feature logic: `src/config.ts`, `src/config/projectConfig.ts`, `src/permission/*`, and `src/adapters/registry.ts`. Entry point is `src/index.ts`. Filenames are `camelCase.ts` (adapters are `PascalCaseAdapter.ts`); imports use explicit `.js` extensions (NodeNext requirement).
+A "feature" is either **a tool** (`src/tools/<name>.ts`) or **an adapter** (`src/adapters/<Name>Adapter.ts`). Tool modules each export one `registerXxxTools(server, deps)` and are wired through the barrel `src/tools/index.ts`. Adapters implement the shared `DatabaseAdapter` interface (`src/adapters/DatabaseAdapter.ts`) and are constructed via `src/adapters/registry.ts` (`makeAdapter(kind)`) — v1 registers only `"sqlserver"`. The interface stays adapter-shaped so a future database type is a new adapter file + one registry line, with **zero** changes to tools or core, but no other adapter is currently planned or scheduled. Infra files off-limits for per-feature logic: `src/config.ts`, `src/config/projectConfig.ts`, `src/permission/*`, and `src/adapters/registry.ts`. Entry point is `src/index.ts`. Filenames are `camelCase.ts` (adapters are `PascalCaseAdapter.ts`); imports use explicit `.js` extensions (NodeNext requirement).
 
 ### Tool Registration
 
-Every tool is registered with `server.registerTool(name, definition, handler)`. The definition object always has `title`, `description`, and `inputSchema`. `inputSchema` is a **plain object of zod fields** (e.g. `{ project: z.string() }`), never a wrapping `z.object(...)`; an empty schema is `{}`. Tool names are `snake_case` verbs (`execute_query`, `reset_database`, `seed_data`). The handler is **always** wrapped by `runTool(fn)` from `shared.ts` — handlers are never passed raw. Tool `description` strings carry the behavioral contract (required inputs, read-vs-write semantics, that writes require a local target); write them densely — they are the MCP client's only documentation.
+Every tool is registered with `server.registerTool(name, definition, handler)`. The definition object always has `title`, `description`, and `inputSchema`. `inputSchema` is a **plain object of zod fields** (e.g. `{ project: z.string() }`), never a wrapping `z.object(...)`; an empty schema is `{}`. Tool names are `snake_case` verbs, deliberately Dapper-shaped:
+
+- `execute_query` — read-only `SELECT`. Permitted against **local or remote** targets (remote behavior controlled by `REMOTE_TARGET_POLICY`).
+- `execute_command` — `INSERT`/`UPDATE`/`DELETE`/DDL. **Local-only**, no exceptions.
+- `execute_stored_procedure` — named proc + params (mirrors Dapper's `Query`/`Execute` invoked with a stored-procedure command type). **Local-only**, no exceptions — a procedure's internal effects can't be statically classified, so it is always treated as write-class regardless of what it actually does.
+
+The handler is **always** wrapped by `runTool(fn)` from `shared.ts` — handlers are never passed raw. Tool `description` strings carry the behavioral contract (required inputs, read-vs-write semantics, which tools are local-only); write them densely — they are the MCP client's only documentation.
 
 ### The request pipeline (every tool follows this order)
 
 1. **Resolve config** — `loadProjectConfig(configPath, database)` reads the project's `.mcp-db.json`, resolves the named env vars from its `.env`, and returns a typed `ConnectionContext`. Never accept raw credentials in the tool payload.
-2. **Select adapter** — `makeAdapter(cfg.type)`; `connect(ctx)`.
-3. **Permission gate** — `evaluateTargetGate(adapter.describeTarget())`; a write intent against a non-local target is refused (`assertAllowed`).
-4. **Validate** — statement/intent validation (Milestone 3).
-5. **Execute** via the adapter; **audit** the outcome (Milestone 3); always `disconnect()` in `finally`.
+2. **Select adapter** — `makeAdapter("sqlserver")`; `connect(ctx)`.
+3. **Permission gate** — `evaluateTargetGate(adapter.describeTarget())` resolves local vs. remote, then `assertToolAllowed(gate, toolName)` enforces tool eligibility: `execute_query` is permitted for any resolved target (subject to `REMOTE_TARGET_POLICY`); `execute_command` and `execute_stored_procedure` are refused outright unless the target is local. This is a **tool-level** gate, not just a statement classification.
+4. **Validate** — `execute_query` additionally runs through the statement sanitizer, which rejects any statement containing write-shaped keywords (`INSERT`, `UPDATE`, `DELETE`, `CREATE`, `ALTER`, `DROP`, `TRUNCATE`, `MERGE`, `EXEC`/`EXECUTE`, `GRANT`, `REVOKE`, …) using a real T-SQL tokenizer — never a naive substring/regex match, to close comment- and string-literal-smuggling tricks.
+5. **Execute** via the adapter; always `disconnect()` in `finally`. There is no audit step.
 
 ### Permission Gate (the core safety property)
 
-Writes are gated on the **resolved connection target**, not the request origin (a stdio subprocess has no remote origin to check). A target that resolves to `localhost`, loopback, or an RFC 1918 private range → **read-write**. A target that resolves to a public/remote host → **read-only** or **deny**, per `REMOTE_TARGET_POLICY`. **Remote writes are never permitted.** Resolve a hostname once and connect to the resolved address to avoid DNS-rebinding between check and connect. This gate must exist before any write path is enabled.
+Writes are gated on the **resolved connection target**, not the request origin (a stdio subprocess has no remote origin to check). Resolve a hostname once and connect to the resolved address to avoid DNS-rebinding between check and connect. The gate has two layers:
+
+1. **Target-host resolution** — `localhost`, loopback, or an RFC 1918 private range → **local**; anything else → **remote**.
+2. **Tool eligibility** — `execute_query` runs against local or remote (`REMOTE_TARGET_POLICY=read-only`, the default, permits it remotely; `REMOTE_TARGET_POLICY=deny` blocks it too). `execute_command` and `execute_stored_procedure` run **only** against a local target — no override, no per-request confirmation flow, no per-procedure allowlist. **Remote writes and remote procedure calls are never permitted, full stop.** This gate must exist before any write path is enabled.
 
 ### Adapters
 
-Each adapter implements `DatabaseAdapter`: `connect` / `disconnect` / `executeQuery` / `reset` / `seed` / `describeTarget`. Adapters own connection and query specifics but speak the shared interface back to the core — no database-specific branching leaks into tools. Adapters enforce nothing about permissions; that decision is made upstream (step 3). Writes that mutate state (`reset`, `seed`, write queries) must be transactional/atomic where the engine supports it, with a clean rollback / compensating-cleanup path on failure.
+The single adapter implements `DatabaseAdapter`: `connect` / `disconnect` / `executeQuery` / `executeCommand` / `executeStoredProcedure` / `describeTarget`. v1 ships `SqlServerAdapter` (built on `mssql`) only. Adapters own connection and query specifics but speak the shared interface back to the core — no database-specific branching leaks into tools. Adapters enforce nothing about permissions; that decision is made upstream (step 3). `executeCommand` and `executeStoredProcedure` must be transactional/atomic where the engine supports it (SQL Server: `BEGIN TRAN` → operation → `COMMIT`, `ROLLBACK` on failure), with a clean rollback path on failure.
 
 ### Per-Project Config (source of truth lives in the project, not here)
 
@@ -77,15 +87,15 @@ Each onboarding repo provides a committed `.mcp-db.json` (connection shape + env
 
 Two layers, no try/catch in handlers for control flow:
 1. Typed error classes (e.g. `PermissionDeniedError`, `ConfigError`, `AdapterError`) thrown from the infra layers with readable, **secret-free** messages.
-2. A `runTool(fn)` wrapper (`src/tools/shared.ts`) that serializes success via `jsonResult` and converts any thrown error into an MCP `{ content, isError: true }` response, so the server never crashes on a bad call. Per-request validation failures are surfaced by throwing a plain `Error`. (Milestone 3 extends the wrapper to also drive audit begin/success/failure and the `finally` disconnect.)
+2. A `runTool(fn)` wrapper (`src/tools/shared.ts`) that serializes success via `jsonResult` and converts any thrown error into an MCP `{ content, isError: true }` response, so the server never crashes on a bad call, and always disconnects the adapter in `finally`. Per-request validation failures are surfaced by throwing a plain `Error`.
 
 ### Secrets
 
-Connection strings and credentials must never be logged or appear in MCP request/response payloads or audit logs. Secrets live only in a project's `.env`; the committed `.mcp-db.json` holds env-var names. A single `redact()` util scrubs sensitive fields before anything is logged or returned. Tool responses return result summaries (row counts, sampled columns), not echoed connection context.
+Connection strings and credentials must never be logged or appear in MCP request/response payloads. Secrets live only in a project's `.env`; the committed `.mcp-db.json` holds env-var names. A single `redact()` util scrubs sensitive fields before anything is included in an error message or returned to the client. Tool responses return result summaries (row counts, sampled columns), not echoed connection context.
 
 ### Configuration
 
-`loadConfig()` (`src/config.ts`) runs `dotenv`, validates, and throws a single actionable error listing everything missing/malformed so the server **fails fast at startup** rather than on first tool call. Config is loaded once in `main()` and passed down; nothing else reads `process.env`.
+`loadConfig()` (`src/config.ts`) runs `dotenv`, validates, and throws a single actionable error listing everything missing/malformed so the server **fails fast at startup** rather than on first tool call. Config knobs: `MCP_TRANSPORT`, `REMOTE_TARGET_POLICY` (`read-only` | `deny`). Config is loaded once in `main()` and passed down; nothing else reads `process.env`.
 
 ### Server Bootstrap
 
@@ -97,8 +107,7 @@ Every exported function, class, and shared schema carries a JSDoc block with `@p
 
 ## Build Milestones
 
-1. **M1 — working gated slice (current):** MCP core over stdio (`execute_query`, `reset_database`, `seed_data`) → server config loader → per-project config loader → Postgres adapter → **target-host permission gate**. Exit: a read runs against local Postgres; a write succeeds only because the target is local; a write against a public-host target is refused.
-2. **M2 — adapters:** SQL Server, then Firestore (Admin SDK) + emulator provisioning.
-3. **M3 — hardening + onboarding:** seeding (JSON default + per-project script override), query validation, audit logging, error handling/rollback, secrets redaction, onboarding README.
+1. **M1 — working gated slice (current):** MCP core over stdio (`execute_query`, `execute_command`, `execute_stored_procedure`) → server config loader → per-project config loader → SQL Server adapter → target-host + tool-eligibility permission gate. Exit: a read runs against local SQL Server; a command/proc succeeds only because the target is local; a command/proc against a remote target is refused; a read against a remote target succeeds (per `REMOTE_TARGET_POLICY`) only after passing the `execute_query` sanitizer.
+2. **M2 — hardening + onboarding:** `execute_query` statement sanitizer (real tokenizer, reject write-shaped keywords), transactional error handling/rollback for `execute_command`/`execute_stored_procedure`, secrets redaction, onboarding README documenting the `.mcp-db.json` schema.
 
-**Out of scope (v1):** temporary scratch schema/table creation; non-emulator Firestore.
+**Out of scope (v1):** Postgres and Firestore/Firebase adapters (dropped, not deferred — revisit only if a concrete need arises); audit/query logging; a dedicated seeding tool (seed data via `execute_command`/`execute_stored_procedure` like any other local write); a dedicated reset tool (reset via `execute_command`); temporary scratch schema/table creation; non-emulator Firestore; HTTP transport.
