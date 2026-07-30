@@ -22,12 +22,13 @@ npm run dev         # run the server from source over stdio
 - **`execute_query`** — read-only `SELECT`. Works against local or remote targets (remote per `REMOTE_TARGET_POLICY`). Statements containing write-shaped keywords (`INSERT`/`UPDATE`/`DELETE`/`CREATE`/…) are rejected.
 - **`execute_command`** — `INSERT`/`UPDATE`/`DELETE`/DDL. **Local-only, no exceptions.**
 - **`execute_stored_procedure`** — named stored procedure + params. **Local-only, no exceptions** — a procedure's effects can't be statically classified, so it's always treated as a write.
+- **`execute_local_script`** — runs a full SQL script from a local file path (e.g. a large `schema.sql`) instead of an inline string, so big scripts don't have to be pasted as a tool-call argument. **Local-only, no exceptions**, and not statement-sanitized — only point it at a trusted, project-owned script.
 
 There is no separate seed or reset tool — seed/reset your local dev database with ordinary `execute_command` calls.
 
 ## Safety model in one line
 
-`execute_query` may run anywhere; `execute_command` and `execute_stored_procedure` run **only** when the resolved connection target is local (localhost / loopback / RFC 1918 private range) — never remote, regardless of configuration. See `CLAUDE.md` → *Permission Gate*.
+`execute_query` may run anywhere; `execute_command`, `execute_stored_procedure`, and `execute_local_script` run **only** when the resolved connection target is local (localhost / loopback / RFC 1918 private range) — never remote, regardless of configuration. See `CLAUDE.md` → *Permission Gate*.
 
 ## Registering with Claude Code
 
