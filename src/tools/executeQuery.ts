@@ -11,10 +11,13 @@ export function registerExecuteQueryTools(server: McpServer, deps: ToolDeps): vo
       description:
         "Run a read-only SELECT (or WITH ... SELECT) against a project's SQL Server database. " +
         "Permitted against local or remote targets — remote behavior controlled by REMOTE_TARGET_POLICY " +
-        "('read-only' permits remote reads, 'deny' blocks them too). The statement is rejected if it " +
-        "contains any write-shaped keyword (INSERT/UPDATE/DELETE/CREATE/ALTER/DROP/TRUNCATE/MERGE/" +
-        "EXEC/EXECUTE/GRANT/REVOKE/INTO) outside comments or string/identifier literals — use " +
-        "execute_command or execute_stored_procedure for writes. Rows are capped and flagged if truncated.",
+        "('read-only' permits remote reads, 'deny' blocks them too). The statement is tokenized by a real " +
+        "lexer (not a substring/regex match) and rejected if it contains any write- or admin-shaped keyword " +
+        "(INSERT/UPDATE/DELETE/CREATE/ALTER/DROP/TRUNCATE/MERGE/EXEC/EXECUTE/GRANT/REVOKE/DENY/INTO/BACKUP/" +
+        "RESTORE/DBCC/SHUTDOWN/KILL/RECONFIGURE/OPENROWSET/BULK/WRITETEXT/UPDATETEXT) as a real token outside " +
+        "comments or string/identifier literals — use execute_command or execute_stored_procedure for writes. " +
+        "Fails closed: an unquoted identifier that happens to match a blocked keyword is rejected too " +
+        "(bracket-quote it, e.g. `AS [exec]`, to escape). Rows are capped and flagged if truncated.",
       inputSchema: {
         project: z.string(),
         configPath: z.string(),

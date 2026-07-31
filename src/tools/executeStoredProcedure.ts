@@ -12,7 +12,8 @@ export function registerExecuteStoredProcedureTools(server: McpServer, deps: Too
         "LOCAL TARGETS ONLY — refused outright against any non-local target, no exceptions. Always " +
         "treated as write-class regardless of what the procedure actually does internally, since its " +
         "effects can't be statically classified. Returns any result rows plus rows-affected and the " +
-        "procedure's return value. M1 runs autocommit (no transaction/rollback yet — that lands in M2).",
+        "procedure's return value. Runs inside a transaction — committed on success, rolled back on " +
+        "failure with no partial changes (the error states rollback status explicitly).",
       inputSchema: {
         project: z.string(),
         configPath: z.string(),

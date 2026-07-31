@@ -84,30 +84,33 @@ export interface DatabaseAdapter {
   executeQuery(statement: string, params?: Record<string, unknown>): Promise<QueryResult>;
 
   /**
-   * Executes a write or DDL statement.
+   * Executes a write or DDL statement inside a transaction (commit on success, rollback on failure).
    * @param statement - INSERT/UPDATE/DELETE/CREATE/ALTER/DROP/etc. Local-only enforcement happens upstream.
    * @param params - Optional named parameters.
    * @returns Rows affected count.
-   * @throws {AdapterError} on execution failure.
+   * @throws {AdapterError} on execution failure; the message states whether the rollback actually succeeded
+   *   (a handful of DDL operations can't run inside a transaction at all, in which case that is stated too).
    */
   executeCommand(statement: string, params?: Record<string, unknown>): Promise<CommandResult>;
 
   /**
-   * Calls a named stored procedure with parameters.
+   * Calls a named stored procedure with parameters, inside a transaction.
    * Always treated as write-class (effects can't be statically classified).
    * @param name - Procedure name.
    * @param params - Optional parameters. Local-only enforcement happens upstream.
    * @returns Rows returned, rows affected, and return value.
-   * @throws {AdapterError} on execution failure.
+   * @throws {AdapterError} on execution failure; the message states rollback status.
    */
   executeStoredProcedure(name: string, params?: Record<string, unknown>): Promise<ProcedureResult>;
 
   /**
-   * Runs a full script's contents, split into `GO`-delimited batches and executed sequentially.
+   * Runs a full script's contents, split into `GO`-delimited batches and executed sequentially
+   * inside a single transaction (all-or-nothing).
    * Local-only enforcement happens upstream. Not statement-sanitized — treat as untrusted content.
    * @param scriptText - Full script text (may contain multiple batches and DDL).
    * @returns Batches executed and cumulative rows affected.
-   * @throws {AdapterError} on any batch failure (earlier batches may have succeeded — no rollback in M1).
+   * @throws {AdapterError} on any batch failure, naming the failing batch's index and source line range,
+   *   and stating whether the whole-script rollback actually succeeded (some DDL cannot run in a transaction at all).
    */
   executeScript(scriptText: string): Promise<ScriptResult>;
 

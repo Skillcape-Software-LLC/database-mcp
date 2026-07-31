@@ -13,11 +13,14 @@ export function registerExecuteLocalScriptTools(server: McpServer, deps: ToolDep
         "Run a full SQL script read from a local file (e.g. schema.sql) instead of an inline " +
         "statement — use this rather than execute_command when the script is too large to pass " +
         "as a tool-call argument. `path` is resolved relative to configPath unless absolute. The " +
-        "script is split into batches on GO (SQL Server's client-side batch separator) and run " +
-        "sequentially. LOCAL TARGETS ONLY — refused outright against any non-local target, no " +
-        "exceptions. Not statement-sanitized: only point this at a trusted, project-owned script. " +
-        "M1 runs each batch autocommit — a mid-script failure leaves earlier batches committed " +
-        "(no whole-script rollback yet — that lands in M2); the error names the exact failing batch.",
+        "script is split into batches on GO (SQL Server's client-side batch separator, including " +
+        "`GO <count>` repeats; GO inside comments or string literals is not treated as a separator) " +
+        "and all batches run inside a single transaction — committed only if every batch succeeds. " +
+        "LOCAL TARGETS ONLY — refused outright against any non-local target, no exceptions. Not " +
+        "statement-sanitized: only point this at a trusted, project-owned script. On failure, the " +
+        "error names the exact failing batch (index and source line range) and states whether the " +
+        "rollback actually succeeded — a handful of DDL forms can't run inside a transaction at all, " +
+        "in which case the error says so explicitly rather than falsely claiming a clean rollback.",
       inputSchema: {
         project: z.string(),
         configPath: z.string(),

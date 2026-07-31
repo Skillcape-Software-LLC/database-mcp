@@ -6,7 +6,7 @@ The server is a generic "dumb executor": it holds **no** project connection conf
 
 ## Status
 
-Under active construction. See `CLAUDE.md` → *Build Milestones*. Currently building **M1**: MCP core + config loaders + SQL Server adapter + permission gate.
+See `CLAUDE.md` → *Build Milestones*. **M1** (MCP core + config loaders + SQL Server adapter + permission gate) and **M2** (statement tokenizer, transactional writes, GO-batch hardening, secrets redaction, onboarding docs) are complete.
 
 ## Quick start (dev)
 
@@ -19,10 +19,10 @@ npm run dev         # run the server from source over stdio
 
 ## Tools
 
-- **`execute_query`** — read-only `SELECT`. Works against local or remote targets (remote per `REMOTE_TARGET_POLICY`). Statements containing write-shaped keywords (`INSERT`/`UPDATE`/`DELETE`/`CREATE`/…) are rejected.
-- **`execute_command`** — `INSERT`/`UPDATE`/`DELETE`/DDL. **Local-only, no exceptions.**
-- **`execute_stored_procedure`** — named stored procedure + params. **Local-only, no exceptions** — a procedure's effects can't be statically classified, so it's always treated as a write.
-- **`execute_local_script`** — runs a full SQL script from a local file path (e.g. a large `schema.sql`) instead of an inline string, so big scripts don't have to be pasted as a tool-call argument. **Local-only, no exceptions**, and not statement-sanitized — only point it at a trusted, project-owned script.
+- **`execute_query`** — read-only `SELECT`. Works against local or remote targets (remote per `REMOTE_TARGET_POLICY`). Statements are tokenized by a real lexer (not a substring/regex match) and rejected if they contain a write- or admin-shaped keyword (`INSERT`/`UPDATE`/`DELETE`/`CREATE`/`ALTER`/`DROP`/`TRUNCATE`/`MERGE`/`EXEC`/`EXECUTE`/`GRANT`/`REVOKE`/`DENY`/`INTO`/`BACKUP`/`RESTORE`/`DBCC`/`SHUTDOWN`/`KILL`/`RECONFIGURE`/`OPENROWSET`/`BULK`/`WRITETEXT`/`UPDATETEXT`) as a real token outside comments or string/identifier literals. Fails closed — an unquoted identifier matching a blocked keyword is rejected too (bracket-quote it to escape, e.g. `AS [exec]`).
+- **`execute_command`** — `INSERT`/`UPDATE`/`DELETE`/DDL. **Local-only, no exceptions.** Runs inside a transaction: committed on success, rolled back on failure with no partial changes (unless the statement is one of the few DDL forms SQL Server can't run inside a transaction at all — the error says so explicitly rather than claiming a clean rollback that didn't happen).
+- **`execute_stored_procedure`** — named stored procedure + params. **Local-only, no exceptions** — a procedure's effects can't be statically classified, so it's always treated as a write. Same transactional/rollback semantics as `execute_command`.
+- **`execute_local_script`** — runs a full SQL script from a local file path (e.g. a large `schema.sql`) instead of an inline string, so big scripts don't have to be pasted as a tool-call argument. Split into batches on `GO` (SQL Server's client-side batch separator; `GO <count>` repeats a batch; `GO` inside a comment or string literal is not treated as a separator), and all batches run inside a single transaction — all-or-nothing. On failure, the error names the exact failing batch (index and source line range) and states whether the rollback actually succeeded. **Local-only, no exceptions**, and not statement-sanitized — only point it at a trusted, project-owned script.
 
 There is no separate seed or reset tool — seed/reset your local dev database with ordinary `execute_command` calls.
 
@@ -40,4 +40,57 @@ claude mcp add database-mcp -- node /absolute/path/to/database-mcp/dist/index.js
 
 ## Onboarding a project
 
-Add a committed `.mcp-db.json` (connection shape + env-var **names**) and a git-ignored `.env` (secret values) to the project repo. Claude passes `project`, `configPath`, and a `database` key per request. Schema: see the implementation guide, §5.
+Add two files to the project repo: a committed `.mcp-db.json` (connection shape + env-var **names**, never secret values) and a git-ignored `.env` (the secret values themselves). Claude's tool calls carry pointers only — `project`, `configPath` (the project directory), `database` (a key in `.mcp-db.json`) — never raw credentials.
+
+### `.mcp-db.json` schema
+
+```json
+{
+  "project": "my-project",
+  "databases": {
+    "main": {
+      "type": "sqlserver",
+      "host": "localhost",
+      "port": 1433,
+      "database": "MyProjectDb",
+      "userEnv": "MYPROJECT_DB_USER",
+      "passwordEnv": "MYPROJECT_DB_PASSWORD"
+    }
+  }
+}
+```
+
+| Field | Type | Required | Notes |
+|---|---|---|---|
+| `project` | string | yes | Must match the `project` value Claude passes per request, or the config is rejected. |
+| `databases` | object | yes | Map of database key → entry. The key (e.g. `"main"`) is what Claude passes as `database`. |
+| `databases[key].type` | `"sqlserver"` | yes | Only adapter target for now. |
+| `databases[key].host` | string | yes | Hostname or IP. Resolved once at connect time to determine local vs. remote (see *Permission Gate* below). |
+| `databases[key].port` | number | no | Defaults to SQL Server's standard port if omitted. |
+| `databases[key].database` | string | yes | Database name to connect to. |
+| `databases[key].userEnv` | string | yes | Name of the env var (in `.env`) holding the username — not the username itself. |
+| `databases[key].passwordEnv` | string | yes | Name of the env var (in `.env`) holding the password — not the password itself. |
+
+A malformed or unknown `.mcp-db.json` fails loudly at request time (a `ConfigError` naming every problem found) — it never silently falls back to a default connection.
+
+### Paired `.env` (git-ignored)
+
+```
+MYPROJECT_DB_USER=sa
+MYPROJECT_DB_PASSWORD=your-local-dev-password
+```
+
+Both env vars named in the `.mcp-db.json` entry must be present or the request fails with a `ConfigError` naming the missing var — never a default or empty credential.
+
+### Server-level config (this repo's own `.env`, not a project's)
+
+- `MCP_TRANSPORT` — transport mode (stdio is primary).
+- `REMOTE_TARGET_POLICY` — `read-only` (default; permits `execute_query` against remote targets) or `deny` (blocks `execute_query` remotely too). Never affects `execute_command`/`execute_stored_procedure`/`execute_local_script` — those are local-only unconditionally.
+
+### Permission gate
+
+Writes are gated on the **resolved connection target**, not request origin: `localhost`, loopback, or an RFC 1918 private range resolves to local; anything else is remote. `execute_command`, `execute_stored_procedure`, and `execute_local_script` run only against a local target — no override, no per-request confirmation, no allowlist. See `CLAUDE.md` → *Permission Gate* for the full rationale.
+
+### Secrets
+
+Never commit `.env` or paste secret values into `.mcp-db.json`. Error messages returned by the server have credential values scrubbed via a single redaction chokepoint before they can appear in a response — but this is defense in depth, not a substitute for keeping secrets out of the committed config in the first place.

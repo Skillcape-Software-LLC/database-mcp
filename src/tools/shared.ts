@@ -4,6 +4,7 @@ import { loadProjectConfig } from "../config/projectConfig.js";
 import { makeAdapter } from "../adapters/registry.js";
 import type { DatabaseAdapter, QueryResult } from "../adapters/DatabaseAdapter.js";
 import { evaluateTargetGate, assertToolAllowed, type ToolName } from "../permission/targetHostGate.js";
+import { redact } from "../util/redact.js";
 
 /**
  * Shared dependencies injected into tool handlers.
@@ -93,12 +94,18 @@ export async function withConnection<T>(
 ): Promise<T> {
   const projectConfig = await loadProjectConfig(pointer.configPath, pointer.database, pointer.project);
   const adapter = makeAdapter(projectConfig.type);
-  await adapter.connect(projectConfig.connection);
+  const secrets = [projectConfig.connection.user, projectConfig.connection.password];
 
   try {
+    await adapter.connect(projectConfig.connection);
     const gate = evaluateTargetGate(adapter.describeTarget());
     assertToolAllowed(gate, tool, deps.config.remoteTargetPolicy);
     return await use(adapter);
+  } catch (err) {
+    if (err instanceof Error) {
+      err.message = redact(err.message, secrets);
+    }
+    throw err;
   } finally {
     await adapter.disconnect();
   }

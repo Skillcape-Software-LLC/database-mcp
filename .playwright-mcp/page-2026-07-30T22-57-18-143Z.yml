@@ -1,0 +1,160 @@
+- generic [ref=e4]:
+  - banner [ref=e5]:
+    - generic [ref=e6]:
+      - generic [ref=e7]:
+        - link [ref=e8] [cursor=pointer]:
+          - /url: https://modelcontextprotocol.io
+          - img "MCP" [ref=e9]
+        - paragraph [ref=e85]: database-mcp
+      - radiogroup [ref=e87]:
+        - generic [ref=e89]:
+          - radio "Servers"
+          - generic [ref=e90] [cursor=pointer]: Servers
+        - generic [ref=e92]:
+          - radio "Tools" [checked]
+          - generic [ref=e93] [cursor=pointer]: Tools
+      - generic [ref=e13]:
+        - generic [ref=e95]:
+          - generic "Connected (489ms)" [ref=e97]
+          - button "Disconnect from server" [ref=e98] [cursor=pointer]
+        - button "Client settings" [ref=e14] [cursor=pointer]
+        - button "Toggle color scheme" [ref=e19] [cursor=pointer]
+        - button "Close monitoring sidebar" [ref=e103] [cursor=pointer]
+  - main [ref=e24]:
+    - generic [ref=e25]:
+      - generic [ref=e237]:
+        - generic [ref=e240]:
+          - heading "Tools" [level=3] [ref=e242]
+          - textbox "Search tools..." [ref=e245]
+          - generic [ref=e249]:
+            - switch "Fetch lists one page at a time" [ref=e250]
+            - generic [ref=e254] [cursor=pointer]: Paginated
+          - generic [ref=e259]:
+            - button [ref=e260] [cursor=pointer]:
+              - generic [ref=e262]:
+                - paragraph [ref=e263]: Execute Query
+                - paragraph [ref=e264]: execute_query
+            - button [ref=e265] [cursor=pointer]:
+              - generic [ref=e267]:
+                - paragraph [ref=e268]: Execute Command
+                - paragraph [ref=e269]: execute_command
+            - button [ref=e270] [cursor=pointer]:
+              - generic [ref=e272]:
+                - paragraph [ref=e273]: Execute Stored Procedure
+                - paragraph [ref=e274]: execute_stored_procedure
+            - button [ref=e275] [cursor=pointer]:
+              - generic [ref=e277]:
+                - paragraph [ref=e278]: Execute Local Script
+                - paragraph [ref=e279]: execute_local_script
+        - generic [ref=e391]:
+          - generic [ref=e393]:
+            - paragraph [ref=e394]: Execute Command
+            - button "Hide description" [expanded] [ref=e395] [cursor=pointer]
+          - generic [ref=e402]:
+            - paragraph [ref=e404]: "Run an INSERT/UPDATE/DELETE/DDL statement against a project's SQL Server database. LOCAL TARGETS ONLY — refused outright against any target that doesn't resolve to localhost, loopback, or an RFC 1918 private range, with no override. Not statement-sanitized: any statement is accepted as long as the target is local. Runs inside a transaction — committed on success, rolled back on failure with no partial changes (unless the statement is one of the handful of DDL forms SQL Server can't run inside a transaction at all, in which case the error says so explicitly)."
+            - separator [ref=e405]
+            - generic [ref=e406]:
+              - generic [ref=e407]:
+                - generic [ref=e408]: project *
+                - generic [ref=e409]:
+                  - textbox "project" [ref=e410]: m2verify
+                  - button "Clear" [ref=e412] [cursor=pointer]
+              - generic [ref=e415]:
+                - generic [ref=e416]: configPath *
+                - generic [ref=e417]:
+                  - textbox "configPath" [ref=e418]: C:\Users\chad\AppData\Local\Temp\claude\C--Users-chad-Repos-SkillcapeSoftware-database-mcp\a8018060-a046-4cf4-81be-58902f01b8b5\scratchpad\m2verify
+                  - button "Clear" [ref=e420] [cursor=pointer]
+              - generic [ref=e423]:
+                - generic [ref=e424]: database *
+                - generic [ref=e425]:
+                  - textbox "database" [ref=e426]: main
+                  - button "Clear" [ref=e428] [cursor=pointer]
+              - generic [ref=e431]:
+                - generic [ref=e432]: statement *
+                - generic [ref=e433]:
+                  - textbox "statement" [ref=e434]: CREATE TABLE m2_verify_rollback (id INT PRIMARY KEY, val INT CHECK (val > 0))
+                  - button "Clear" [ref=e436] [cursor=pointer]
+              - generic [ref=e439]:
+                - generic [ref=e440]: params
+                - textbox "params" [ref=e442]
+          - button "Execute Tool" [ref=e444] [cursor=pointer]
+      - generic [ref=e114]:
+        - separator "Resize monitoring sidebar" [ref=e115]
+        - generic [ref=e117]:
+          - generic [ref=e118]:
+            - radiogroup "Monitoring screen" [ref=e119]:
+              - generic [ref=e121]:
+                - radio "Protocol" [checked]
+                - generic [ref=e122] [cursor=pointer]: Protocol
+              - generic [ref=e123]:
+                - radio "Console"
+                - generic [ref=e124] [cursor=pointer]: Console
+            - textbox "Search" [ref=e127]:
+              - /placeholder: Search...
+          - generic [ref=e131]:
+            - generic [ref=e132]:
+              - generic [ref=e133]:
+                - heading "Messages" [level=4] [ref=e134]
+                - generic [ref=e135]: Legacy
+              - generic [ref=e137]:
+                - textbox "History sort direction" [ref=e140] [cursor=pointer]: Newest First
+                - button "Clear" [ref=e141] [cursor=pointer]
+                - button "Export" [ref=e144] [cursor=pointer]
+                - button "Expand all" [ref=e147] [cursor=pointer]
+            - generic [ref=e159]:
+              - generic [ref=e359]:
+                - generic [ref=e360]:
+                  - generic [ref=e361]:
+                    - paragraph [ref=e362]: 22:56:54
+                    - generic [ref=e363]: client → server
+                  - generic [ref=e365]:
+                    - paragraph [ref=e366]: 158ms
+                    - generic [ref=e367]: OK
+                - generic [ref=e369]:
+                  - generic [ref=e370]:
+                    - generic [ref=e371]: tools/call
+                    - paragraph [ref=e376]: execute_command
+                  - generic [ref=e377]:
+                    - button "Replay" [ref=e378] [cursor=pointer]
+                    - button "Pin" [ref=e383] [cursor=pointer]
+                    - button "Expand" [ref=e387] [cursor=pointer]
+              - generic [ref=e162]:
+                - generic [ref=e163]:
+                  - generic [ref=e164]:
+                    - paragraph [ref=e165]: 22:56:12
+                    - generic [ref=e166]: client → server
+                  - generic [ref=e168]:
+                    - paragraph [ref=e169]: 7ms
+                    - generic [ref=e170]: OK
+                - generic [ref=e172]:
+                  - generic [ref=e173]: tools/list
+                  - generic [ref=e176]:
+                    - button "Replay" [ref=e177] [cursor=pointer]
+                    - button "Pin" [ref=e182] [cursor=pointer]
+                    - button "Expand" [ref=e186] [cursor=pointer]
+              - generic [ref=e192]:
+                - generic [ref=e194]:
+                  - paragraph [ref=e195]: 22:56:12
+                  - generic [ref=e196]: client → server
+                - generic [ref=e198]:
+                  - generic [ref=e199]: notifications/initialized
+                  - generic [ref=e202]:
+                    - button "Pin" [ref=e203] [cursor=pointer]
+                    - button "Expand" [ref=e207] [cursor=pointer]
+              - generic [ref=e213]:
+                - generic [ref=e214]:
+                  - generic [ref=e215]:
+                    - paragraph [ref=e216]: 22:56:12
+                    - generic [ref=e217]: client → server
+                  - generic [ref=e219]:
+                    - paragraph [ref=e220]: 456ms
+                    - generic [ref=e221]: OK
+                - generic [ref=e223]:
+                  - generic [ref=e224]: initialize
+                  - generic [ref=e227]:
+                    - button "Pin" [ref=e228] [cursor=pointer]
+                    - button "Expand" [ref=e232] [cursor=pointer]
+  - contentinfo [ref=e81]:
+    - generic [ref=e82]:
+      - paragraph [ref=e83]: v2.0.0
+      - paragraph [ref=e84]: Copyright © Model Context Protocol a Series of LF Projects, LLC.
