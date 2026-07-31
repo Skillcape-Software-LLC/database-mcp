@@ -180,14 +180,23 @@ export interface DatabaseAdapter {
   executeQuery(statement: string, params?: Record<string, unknown>): Promise<QueryResult>;
 
   /**
-   * Executes a write or DDL statement inside a transaction (commit on success, rollback on failure).
+   * Executes a write or DDL statement, by default inside a transaction (commit on success, rollback on failure).
    * @param statement - INSERT/UPDATE/DELETE/CREATE/ALTER/DROP/etc. Local-only enforcement happens upstream.
    * @param params - Optional named parameters.
+   * @param transactional - Defaults to `true`. Pass `false` to run in autocommit mode instead of inside a
+   *   transaction — no rollback on failure, any partial effects persist. Required for `CREATE DATABASE`,
+   *   `DROP DATABASE`, and `ALTER DATABASE ... SET SINGLE_USER`, which SQL Server refuses to run inside an
+   *   explicit transaction at all (error 226).
    * @returns Rows affected count.
-   * @throws {AdapterError} on execution failure; the message states whether the rollback actually succeeded
-   *   (a handful of DDL operations can't run inside a transaction at all, in which case that is stated too).
+   * @throws {AdapterError} on execution failure. When transactional, the message states whether the rollback
+   *   actually succeeded (a handful of DDL operations can't run inside a transaction at all, in which case that
+   *   is stated too). When non-transactional, the message states plainly that no rollback was attempted.
    */
-  executeCommand(statement: string, params?: Record<string, unknown>): Promise<CommandResult>;
+  executeCommand(
+    statement: string,
+    params?: Record<string, unknown>,
+    transactional?: boolean
+  ): Promise<CommandResult>;
 
   /**
    * Calls a named stored procedure with parameters, inside a transaction.

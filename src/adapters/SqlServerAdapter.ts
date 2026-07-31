@@ -172,13 +172,35 @@ export class SqlServerAdapter implements DatabaseAdapter {
   }
 
   /**
-   * Executes an INSERT/UPDATE/DELETE/DDL statement inside a transaction.
+   * Executes an INSERT/UPDATE/DELETE/DDL statement, by default inside a transaction.
    * @param statement - Write or DDL statement.
    * @param params - Optional named parameters.
+   * @param transactional - Defaults to `true`. Pass `false` to run in autocommit mode instead — required for
+   *   `CREATE DATABASE`, `DROP DATABASE`, and `ALTER DATABASE ... SET SINGLE_USER`, which SQL Server refuses to
+   *   run inside an explicit transaction at all (error 226).
    * @returns Rows affected.
-   * @throws {AdapterError} on execution failure; the message states whether the transaction rolled back cleanly.
+   * @throws {AdapterError} on execution failure. Transactional: the message states whether the transaction
+   *   rolled back cleanly. Non-transactional: the message states plainly that no rollback was attempted.
    */
-  async executeCommand(statement: string, params?: Record<string, unknown>): Promise<CommandResult> {
+  async executeCommand(
+    statement: string,
+    params?: Record<string, unknown>,
+    transactional = true
+  ): Promise<CommandResult> {
+    if (!transactional) {
+      const request = this.requirePool().request();
+      bindParams(request, params);
+      try {
+        const result = await request.query(statement);
+        return { rowsAffected: sumRowsAffected(result.rowsAffected) };
+      } catch (err) {
+        const cause = err instanceof Error ? err.message : String(err);
+        throw new AdapterError(
+          `Command failed (non-transactional — no rollback attempted; any partial effects persist): ${cause}`
+        );
+      }
+    }
+
     return this.runInTransaction(
       async (tx) => {
         const request = new sql.Request(tx);
@@ -186,7 +208,8 @@ export class SqlServerAdapter implements DatabaseAdapter {
         const result = await request.query(statement);
         return { rowsAffected: sumRowsAffected(result.rowsAffected) };
       },
-      (cause, rolledBack, note) => `Command failed (${describeRollbackStatus(rolledBack, note)}): ${cause}`
+      (cause, rolledBack, note) =>
+        `Command failed (${describeRollbackStatus(rolledBack, note && `${note} — retry with transactional: false`)}): ${cause}`
     );
   }
 
