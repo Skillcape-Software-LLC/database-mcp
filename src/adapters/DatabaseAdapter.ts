@@ -54,6 +54,102 @@ export interface ScriptResult {
   rowsAffected: number;
 }
 
+/** Object kinds surfaced by introspection. */
+export type ObjectKind = "table" | "view" | "procedure";
+
+/**
+ * One catalog entry returned by `listObjects`.
+ * @property schema - Owning schema (e.g. "dbo").
+ * @property name - Unqualified object name.
+ * @property type - Object kind.
+ */
+export interface ObjectSummary {
+  schema: string;
+  name: string;
+  type: ObjectKind;
+}
+
+/** Result of `listObjects`. */
+export interface ListObjectsResult {
+  objects: ObjectSummary[];
+}
+
+/**
+ * One column in a table/view description.
+ * @property name - Column name.
+ * @property type - SQL Server type name (e.g. "nvarchar(50)").
+ * @property nullable - Whether the column allows NULL.
+ * @property identity - Whether the column is an IDENTITY column.
+ * @property defaultDefinition - Default constraint definition text, if any.
+ */
+export interface ColumnInfo {
+  name: string;
+  type: string;
+  nullable: boolean;
+  identity: boolean;
+  defaultDefinition?: string;
+}
+
+/**
+ * One foreign key on a table.
+ * @property columns - Local column names participating in the key.
+ * @property referencesTable - Schema-qualified name of the referenced table.
+ * @property referencesColumns - Referenced column names, positionally matched to `columns`.
+ */
+export interface ForeignKeyInfo {
+  columns: string[];
+  referencesTable: string;
+  referencesColumns: string[];
+}
+
+/**
+ * One index on a table/view.
+ * @property name - Index name.
+ * @property unique - Whether the index enforces uniqueness.
+ * @property columns - Key column names, in index order.
+ */
+export interface IndexInfo {
+  name: string;
+  unique: boolean;
+  columns: string[];
+}
+
+/**
+ * One parameter in a stored procedure's signature.
+ * @property name - Parameter name, including the leading "@".
+ * @property type - SQL Server type name.
+ * @property output - Whether the parameter is OUTPUT.
+ * @property hasDefault - Whether the parameter has a default value.
+ */
+export interface ParameterInfo {
+  name: string;
+  type: string;
+  output: boolean;
+  hasDefault: boolean;
+}
+
+/** Description of a table or view: columns, primary key, foreign keys, and indexes. */
+export interface TableDescription {
+  kind: "table" | "view";
+  schema: string;
+  name: string;
+  columns: ColumnInfo[];
+  primaryKey: string[];
+  foreignKeys: ForeignKeyInfo[];
+  indexes: IndexInfo[];
+}
+
+/** Description of a stored procedure: its parameter signature. */
+export interface ProcedureDescription {
+  kind: "procedure";
+  schema: string;
+  name: string;
+  parameters: ParameterInfo[];
+}
+
+/** Result of `describeObject` — a table/view shape or a procedure shape, discriminated by `kind`. */
+export type ObjectDescription = TableDescription | ProcedureDescription;
+
 /**
  * Abstract database connection and execution interface.
  * Implementations (e.g. SqlServerAdapter) handle all database-specific details.
@@ -113,6 +209,26 @@ export interface DatabaseAdapter {
    *   and stating whether the whole-script rollback actually succeeded (some DDL cannot run in a transaction at all).
    */
   executeScript(scriptText: string): Promise<ScriptResult>;
+
+  /**
+   * Lists tables, views, and stored procedures, optionally filtered to one schema.
+   * System objects are excluded. Read-only.
+   * @param schema - Optional schema name to filter to (e.g. "dbo"); omitted lists all user schemas.
+   * @returns Matching objects with their schema and kind.
+   * @throws {AdapterError} on query failure.
+   */
+  listObjects(schema?: string): Promise<ListObjectsResult>;
+
+  /**
+   * Describes a single table, view, or stored procedure by name. Read-only.
+   * @param name - Unqualified object name.
+   * @param schema - Optional schema name to disambiguate; omitted searches all schemas.
+   * @returns Column/key/index detail for a table or view, or the parameter signature for a procedure.
+   * @throws {Error} if no object matches, or if the name is ambiguous across multiple schemas
+   *   (the message lists the qualified candidates — never guesses).
+   * @throws {AdapterError} on query failure.
+   */
+  describeObject(name: string, schema?: string): Promise<ObjectDescription>;
 
   /**
    * Reports the resolved target's locality, used by the permission gate.

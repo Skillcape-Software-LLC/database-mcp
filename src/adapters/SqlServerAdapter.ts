@@ -7,18 +7,33 @@ import type {
   ConnectionContext,
   DatabaseAdapter,
   DbKind,
+  ForeignKeyInfo,
+  IndexInfo,
+  ListObjectsResult,
+  ObjectDescription,
+  ObjectKind,
   ProcedureResult,
   QueryResult,
   ScriptResult,
 } from "./DatabaseAdapter.js";
 
+/** Maps a `sys.objects.type` code to the introspection-facing object kind. */
+const OBJECT_TYPE_CODES: Record<string, ObjectKind> = { U: "table", V: "view", P: "procedure" };
+
 /** SQL Server error number for "statement not allowed within a multi-statement transaction" (e.g. most CREATE DATABASE forms). */
 const ERROR_NOT_ALLOWED_IN_TRANSACTION = 226;
 
+/**
+ * Binds named parameters onto a request. Accepts names with or without a leading "@"
+ * (the public tool contract documents params as `{ "@id": 42 }`) and strips it before
+ * calling `mssql`'s `Request.input`, which declares parameters without the "@" itself
+ * and prepends one when generating the query — passing it through unstripped double-
+ * prefixes the declared variable and makes every parameterized call fail at the server.
+ */
 function bindParams(request: sql.Request, params?: Record<string, unknown>): void {
   if (!params) return;
   for (const [name, value] of Object.entries(params)) {
-    request.input(name, value);
+    request.input(name.startsWith("@") ? name.slice(1) : name, value);
   }
 }
 
@@ -231,5 +246,205 @@ export class SqlServerAdapter implements DatabaseAdapter {
         );
       }
     );
+  }
+
+  /** Runs a catalog query with bound parameters and returns its recordset, wrapping failures in `AdapterError`. */
+  private async queryCatalog<T>(statement: string, params?: Record<string, unknown>): Promise<T[]> {
+    const request = this.requirePool().request();
+    bindParams(request, params);
+    try {
+      const result = await request.query(statement);
+      return (result.recordset ?? []) as T[];
+    } catch (err) {
+      throw new AdapterError(`Catalog query failed: ${err instanceof Error ? err.message : String(err)}`);
+    }
+  }
+
+  /**
+   * Lists tables, views, and stored procedures via `sys.objects`, optionally filtered to one schema.
+   * @param schema - Optional schema name filter.
+   * @returns Objects in the database, excluding system objects.
+   * @throws {AdapterError} on query failure.
+   */
+  async listObjects(schema?: string): Promise<ListObjectsResult> {
+    const rows = await this.queryCatalog<{ schemaName: string; objName: string; objType: string }>(
+      `SELECT s.name AS schemaName, o.name AS objName, o.type AS objType
+       FROM sys.objects o
+       JOIN sys.schemas s ON o.schema_id = s.schema_id
+       WHERE o.type IN ('U','V','P') AND o.is_ms_shipped = 0
+         AND (@schema IS NULL OR s.name = @schema)
+       ORDER BY s.name, o.name`,
+      { "@schema": schema ?? null }
+    );
+
+    return {
+      objects: rows.map((r) => ({
+        schema: r.schemaName,
+        name: r.objName,
+        type: OBJECT_TYPE_CODES[r.objType.trim()] ?? "table",
+      })),
+    };
+  }
+
+  /**
+   * Describes a table, view, or stored procedure by name via `sys.*` catalog views.
+   * @param name - Unqualified object name.
+   * @param schema - Optional schema filter to disambiguate.
+   * @returns The object's structure: columns/keys/indexes for a table or view, or parameter signature for a procedure.
+   * @throws {Error} if no object matches or the name is ambiguous across schemas.
+   * @throws {AdapterError} on query failure.
+   */
+  async describeObject(name: string, schema?: string): Promise<ObjectDescription> {
+    const candidates = await this.queryCatalog<{
+      schemaName: string;
+      objName: string;
+      objType: string;
+      objectId: number;
+    }>(
+      `SELECT s.name AS schemaName, o.name AS objName, o.type AS objType, o.object_id AS objectId
+       FROM sys.objects o
+       JOIN sys.schemas s ON o.schema_id = s.schema_id
+       WHERE o.name = @name AND o.type IN ('U','V','P') AND o.is_ms_shipped = 0
+         AND (@schema IS NULL OR s.name = @schema)`,
+      { "@name": name, "@schema": schema ?? null }
+    );
+
+    if (candidates.length === 0) {
+      const scope = schema ? `schema '${schema}'` : "any schema";
+      throw new Error(`No table, view, or procedure named '${name}' found in ${scope}.`);
+    }
+    if (candidates.length > 1) {
+      const qualified = candidates.map((c) => `${c.schemaName}.${c.objName}`).join(", ");
+      throw new Error(`'${name}' is ambiguous across multiple schemas: ${qualified}. Pass 'schema' to disambiguate.`);
+    }
+
+    const target = candidates[0];
+    const kind = OBJECT_TYPE_CODES[target.objType.trim()];
+
+    if (kind === "procedure") {
+      const parameters = await this.queryCatalog<{
+        paramName: string;
+        typeName: string;
+        isOutput: boolean;
+        hasDefault: boolean;
+      }>(
+        `SELECT p.name AS paramName, ty.name AS typeName, p.is_output AS isOutput, p.has_default_value AS hasDefault
+         FROM sys.parameters p
+         JOIN sys.types ty ON p.user_type_id = ty.user_type_id
+         WHERE p.object_id = @objectId
+         ORDER BY p.parameter_id`,
+        { "@objectId": target.objectId }
+      );
+
+      return {
+        kind: "procedure",
+        schema: target.schemaName,
+        name: target.objName,
+        parameters: parameters.map((p) => ({
+          name: p.paramName,
+          type: p.typeName,
+          output: p.isOutput,
+          hasDefault: p.hasDefault,
+        })),
+      };
+    }
+
+    const columns = await this.queryCatalog<{
+      colName: string;
+      typeName: string;
+      isNullable: boolean;
+      isIdentity: boolean;
+      defaultDefinition: string | null;
+    }>(
+      `SELECT c.name AS colName, ty.name AS typeName, c.is_nullable AS isNullable, c.is_identity AS isIdentity,
+              dc.definition AS defaultDefinition
+       FROM sys.columns c
+       JOIN sys.types ty ON c.user_type_id = ty.user_type_id
+       LEFT JOIN sys.default_constraints dc ON dc.parent_object_id = c.object_id AND dc.parent_column_id = c.column_id
+       WHERE c.object_id = @objectId
+       ORDER BY c.column_id`,
+      { "@objectId": target.objectId }
+    );
+
+    const primaryKeyRows = await this.queryCatalog<{ colName: string }>(
+      `SELECT c.name AS colName
+       FROM sys.key_constraints kc
+       JOIN sys.index_columns ic ON ic.object_id = kc.parent_object_id AND ic.index_id = kc.unique_index_id
+       JOIN sys.columns c ON c.object_id = ic.object_id AND c.column_id = ic.column_id
+       WHERE kc.parent_object_id = @objectId AND kc.type = 'PK'
+       ORDER BY ic.key_ordinal`,
+      { "@objectId": target.objectId }
+    );
+
+    const fkRows = await this.queryCatalog<{
+      fkName: string;
+      localColumn: string;
+      refSchema: string;
+      refTable: string;
+      refColumn: string;
+    }>(
+      `SELECT fk.name AS fkName, pc.name AS localColumn, rs.name AS refSchema, rt.name AS refTable, rc.name AS refColumn
+       FROM sys.foreign_keys fk
+       JOIN sys.foreign_key_columns fc ON fc.constraint_object_id = fk.object_id
+       JOIN sys.columns pc ON pc.object_id = fc.parent_object_id AND pc.column_id = fc.parent_column_id
+       JOIN sys.columns rc ON rc.object_id = fc.referenced_object_id AND rc.column_id = fc.referenced_column_id
+       JOIN sys.tables rt ON rt.object_id = fc.referenced_object_id
+       JOIN sys.schemas rs ON rs.schema_id = rt.schema_id
+       WHERE fk.parent_object_id = @objectId
+       ORDER BY fk.name, fc.constraint_column_id`,
+      { "@objectId": target.objectId }
+    );
+
+    const indexRows = await this.queryCatalog<{
+      idxName: string;
+      isUnique: boolean;
+      colName: string;
+    }>(
+      `SELECT i.name AS idxName, i.is_unique AS isUnique, c.name AS colName
+       FROM sys.indexes i
+       JOIN sys.index_columns ic ON ic.object_id = i.object_id AND ic.index_id = i.index_id AND ic.is_included_column = 0
+       JOIN sys.columns c ON c.object_id = ic.object_id AND c.column_id = ic.column_id
+       WHERE i.object_id = @objectId AND i.type > 0 AND i.name IS NOT NULL
+       ORDER BY i.name, ic.key_ordinal`,
+      { "@objectId": target.objectId }
+    );
+
+    const foreignKeysByName = new Map<string, ForeignKeyInfo>();
+    for (const row of fkRows) {
+      let fk = foreignKeysByName.get(row.fkName);
+      if (!fk) {
+        fk = { columns: [], referencesTable: `${row.refSchema}.${row.refTable}`, referencesColumns: [] };
+        foreignKeysByName.set(row.fkName, fk);
+      }
+      fk.columns.push(row.localColumn);
+      fk.referencesColumns.push(row.refColumn);
+    }
+    const foreignKeys: ForeignKeyInfo[] = [...foreignKeysByName.values()];
+
+    const indexes: IndexInfo[] = [];
+    for (const row of indexRows) {
+      const existing = indexes.find((i) => i.name === row.idxName);
+      if (existing) {
+        existing.columns.push(row.colName);
+      } else {
+        indexes.push({ name: row.idxName, unique: row.isUnique, columns: [row.colName] });
+      }
+    }
+
+    return {
+      kind: kind as "table" | "view",
+      schema: target.schemaName,
+      name: target.objName,
+      columns: columns.map((c) => ({
+        name: c.colName,
+        type: c.typeName,
+        nullable: c.isNullable,
+        identity: c.isIdentity,
+        defaultDefinition: c.defaultDefinition ?? undefined,
+      })),
+      primaryKey: primaryKeyRows.map((r) => r.colName),
+      foreignKeys,
+      indexes,
+    };
   }
 }

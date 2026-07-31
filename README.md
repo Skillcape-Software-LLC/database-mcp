@@ -6,7 +6,7 @@ The server is a generic "dumb executor": it holds **no** project connection conf
 
 ## Status
 
-See `CLAUDE.md` → *Build Milestones*. **M1** (MCP core + config loaders + SQL Server adapter + permission gate) and **M2** (statement tokenizer, transactional writes, GO-batch hardening, secrets redaction, onboarding docs) are complete.
+See `CLAUDE.md` → *Build Milestones*. **M1** (MCP core + config loaders + SQL Server adapter + permission gate), **M2** (statement tokenizer, transactional writes, GO-batch hardening, secrets redaction, onboarding docs), and **M3** (schema introspection: `list_objects` / `describe_object`) are complete.
 
 ## Quick start (dev)
 
@@ -23,12 +23,14 @@ npm run dev         # run the server from source over stdio
 - **`execute_command`** — `INSERT`/`UPDATE`/`DELETE`/DDL. **Local-only, no exceptions.** Runs inside a transaction: committed on success, rolled back on failure with no partial changes (unless the statement is one of the few DDL forms SQL Server can't run inside a transaction at all — the error says so explicitly rather than claiming a clean rollback that didn't happen).
 - **`execute_stored_procedure`** — named stored procedure + params. **Local-only, no exceptions** — a procedure's effects can't be statically classified, so it's always treated as a write. Same transactional/rollback semantics as `execute_command`.
 - **`execute_local_script`** — runs a full SQL script from a local file path (e.g. a large `schema.sql`) instead of an inline string, so big scripts don't have to be pasted as a tool-call argument. Split into batches on `GO` (SQL Server's client-side batch separator; `GO <count>` repeats a batch; `GO` inside a comment or string literal is not treated as a separator), and all batches run inside a single transaction — all-or-nothing. On failure, the error names the exact failing batch (index and source line range) and states whether the rollback actually succeeded. **Local-only, no exceptions**, and not statement-sanitized — only point it at a trusted, project-owned script.
+- **`list_objects`** — lists tables, views, and stored procedures (optionally filtered to one schema). Read-only, same remote policy as `execute_query`.
+- **`describe_object`** — describes a single table/view (columns, primary key, foreign keys, indexes) or stored procedure (parameter signature) by name. The intended way to learn a procedure's parameters before calling `execute_stored_procedure`, since `EXEC`-based introspection is blocked by the sanitizer. If the name is ambiguous across schemas, the call fails with the qualified candidates rather than guessing. Read-only, same remote policy as `execute_query`.
 
 There is no separate seed or reset tool — seed/reset your local dev database with ordinary `execute_command` calls.
 
 ## Safety model in one line
 
-`execute_query` may run anywhere; `execute_command`, `execute_stored_procedure`, and `execute_local_script` run **only** when the resolved connection target is local (localhost / loopback / RFC 1918 private range) — never remote, regardless of configuration. See `CLAUDE.md` → *Permission Gate*.
+`execute_query`, `list_objects`, and `describe_object` may run anywhere; `execute_command`, `execute_stored_procedure`, and `execute_local_script` run **only** when the resolved connection target is local (localhost / loopback / RFC 1918 private range) — never remote, regardless of configuration. See `CLAUDE.md` → *Permission Gate*.
 
 ## Registering with Claude Code
 

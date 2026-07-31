@@ -72,7 +72,16 @@ export type ToolName =
   | "execute_query"
   | "execute_command"
   | "execute_stored_procedure"
-  | "execute_local_script";
+  | "execute_local_script"
+  | "list_objects"
+  | "describe_object";
+
+/**
+ * Read-class tools: permitted against local targets always, and against remote
+ * targets subject to `REMOTE_TARGET_POLICY`. Every other tool is write-class —
+ * local-only, no exceptions.
+ */
+const READ_CLASS_TOOLS: ReadonlySet<ToolName> = new Set(["execute_query", "list_objects", "describe_object"]);
 
 /**
  * Turns a resolved target's locality into a gate decision with a human-readable reason.
@@ -87,16 +96,17 @@ export function evaluateTargetGate(target: { host: string; isLocal: boolean }): 
 
 /**
  * Enforces tool-level eligibility against a gate decision.
- * `execute_query` may run remotely subject to `remotePolicy`; the three
- * write-class tools never run against a remote target, regardless of policy.
+ * Read-class tools (`execute_query`, `list_objects`, `describe_object`) may run
+ * remotely subject to `remotePolicy`; every other (write-class) tool never runs
+ * against a remote target, regardless of policy.
  * @throws {PermissionDeniedError} if the tool is not allowed against this target.
  */
 export function assertToolAllowed(gate: Gate, tool: ToolName, remotePolicy: RemoteTargetPolicy): void {
   if (gate.isLocal) return;
 
-  if (tool === "execute_query") {
+  if (READ_CLASS_TOOLS.has(tool)) {
     if (remotePolicy === "deny") {
-      throw new PermissionDeniedError(`execute_query blocked: ${gate.reason} and REMOTE_TARGET_POLICY=deny.`);
+      throw new PermissionDeniedError(`${tool} blocked: ${gate.reason} and REMOTE_TARGET_POLICY=deny.`);
     }
     return;
   }
