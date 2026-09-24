@@ -8,12 +8,17 @@ export function registerExecuteStoredProcedureTools(server: McpServer, deps: Too
     {
       title: "Execute Stored Procedure",
       description:
-        "Call a named stored procedure with parameters against a project's SQL Server database. " +
-        "LOCAL TARGETS ONLY — refused outright against any non-local target, no exceptions. Always " +
-        "treated as write-class regardless of what the procedure actually does internally, since its " +
-        "effects can't be statically classified. Returns any result rows plus rows-affected and the " +
-        "procedure's return value. Runs inside a transaction — committed on success, rolled back on " +
-        "failure with no partial changes (the error states rollback status explicitly).",
+        "Call a named stored procedure (SQL Server) or function/procedure (Postgres) with parameters " +
+        "against a project's database. LOCAL TARGETS ONLY — refused outright against any non-local " +
+        "target, no exceptions. Always treated as write-class regardless of what the routine actually " +
+        "does internally, since its effects can't be statically classified. Returns any result rows " +
+        "plus rows-affected and the return value. On Postgres, dispatch is based on the routine's " +
+        "catalog-reported kind: a procedure runs via CALL with rows: []; a function runs via SELECT * " +
+        "FROM ..., and its scalar or row result lands in rows rather than returnValue, which is always " +
+        "undefined for Postgres (it has no SQL-Server-style procedure return code). An unknown or " +
+        "overloaded Postgres routine name fails listing the candidate signatures. Runs inside a " +
+        "transaction — committed on success, rolled back on failure with no partial changes (the " +
+        "error states rollback status explicitly).",
       inputSchema: {
         project: z.string(),
         configPath: z.string(),

@@ -31,6 +31,14 @@ export interface ProjectPointer {
 export const MAX_ROWS = 500;
 
 /**
+ * Request timeout applied to every tool's connection, overriding the driver's interactive-query
+ * default (mssql: 15s). Ad-hoc queries and stored-procedure calls against this server routinely do
+ * heavy work (large scans, bulk writes, migration scripts), which can legitimately run far longer
+ * than that default.
+ */
+const REQUEST_TIMEOUT_MS = 30 * 60 * 1000;
+
+/**
  * Caps rows returned to the client and flags truncation.
  * @param result - Full query result (may exceed MAX_ROWS).
  * @returns Result with capped row array and truncation flag.
@@ -97,7 +105,7 @@ export async function withConnection<T>(
   const secrets = [projectConfig.connection.user, projectConfig.connection.password];
 
   try {
-    await adapter.connect(projectConfig.connection);
+    await adapter.connect(projectConfig.connection, { requestTimeoutMs: REQUEST_TIMEOUT_MS });
     const gate = evaluateTargetGate(adapter.describeTarget());
     assertToolAllowed(gate, tool, deps.config.remoteTargetPolicy);
     return await use(adapter);

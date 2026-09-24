@@ -1,9 +1,4 @@
-/** A single GO-delimited batch, with its 1-based source line range for error reporting. */
-export interface ScriptBatch {
-  text: string;
-  startLine: number;
-  endLine: number;
-}
+import type { ScriptBatch } from "./DatabaseAdapter.js";
 
 /** Matches a line that is nothing but a GO batch separator, optionally with a repeat count (`GO 3`), a trailing `;`, or a trailing line comment. */
 const GO_LINE = /^[ \t]*GO(?:[ \t]+(\d+))?[ \t]*;?[ \t]*(?:--.*)?$/i;

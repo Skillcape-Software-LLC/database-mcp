@@ -1,5 +1,5 @@
 /** Supported database backend type. */
-export type DbKind = "sqlserver";
+export type DbKind = "sqlserver" | "postgres";
 
 /**
  * Connection credentials and target, resolved from a project's `.mcp-db.json` + `.env` by `loadProjectConfig`.
@@ -16,6 +16,16 @@ export interface ConnectionContext {
   database: string;
   user?: string;
   password?: string;
+}
+
+/**
+ * Per-call behavior tuning that isn't part of the project's connection identity.
+ * @property requestTimeoutMs - Overrides the driver's default request/query timeout for the
+ *   connection's lifetime. Used by long-running tools (e.g. `execute_local_script`) whose batches
+ *   can legitimately exceed the interactive-query default; omitted, the driver's own default applies.
+ */
+export interface ConnectOptions {
+  requestTimeoutMs?: number;
 }
 
 /**
@@ -46,12 +56,20 @@ export interface ProcedureResult extends QueryResult, CommandResult {
 
 /**
  * Result of a multi-batch script execution.
- * @property batchesExecuted - Number of GO-delimited batches that ran successfully.
+ * @property batchesExecuted - Number of batches that ran successfully (GO-delimited on SQL Server,
+ *   `;`-delimited on Postgres).
  * @property rowsAffected - Cumulative rows affected across all batches.
  */
 export interface ScriptResult {
   batchesExecuted: number;
   rowsAffected: number;
+}
+
+/** A single batch split from a script, with its 1-based source line range for error reporting. */
+export interface ScriptBatch {
+  text: string;
+  startLine: number;
+  endLine: number;
 }
 
 /** Object kinds surfaced by introspection. */
@@ -77,9 +95,10 @@ export interface ListObjectsResult {
 /**
  * One column in a table/view description.
  * @property name - Column name.
- * @property type - SQL Server type name (e.g. "nvarchar(50)").
+ * @property type - Engine-native type name (e.g. "nvarchar(50)" on SQL Server, "integer" on Postgres).
  * @property nullable - Whether the column allows NULL.
- * @property identity - Whether the column is an IDENTITY column.
+ * @property identity - Whether the column is an identity/auto-increment column (IDENTITY on SQL Server;
+ *   GENERATED ... AS IDENTITY or a serial default on Postgres).
  * @property defaultDefinition - Default constraint definition text, if any.
  */
 export interface ColumnInfo {
@@ -116,8 +135,9 @@ export interface IndexInfo {
 
 /**
  * One parameter in a stored procedure's signature.
- * @property name - Parameter name, including the leading "@".
- * @property type - SQL Server type name.
+ * @property name - Parameter name, as the engine reports it (including the leading "@" on SQL Server;
+ *   no prefix on Postgres).
+ * @property type - Engine-native type name.
  * @property output - Whether the parameter is OUTPUT.
  * @property hasDefault - Whether the parameter has a default value.
  */
@@ -163,9 +183,10 @@ export interface DatabaseAdapter {
   /**
    * Establishes a connection to the database.
    * @param ctx - Connection credentials and target.
+   * @param options - Optional per-call behavior tuning (e.g. request timeout override).
    * @throws {AdapterError} on connection failure.
    */
-  connect(ctx: ConnectionContext): Promise<void>;
+  connect(ctx: ConnectionContext, options?: ConnectOptions): Promise<void>;
 
   /** Closes the connection and cleans up resources. Always called in a `finally` block. */
   disconnect(): Promise<void>;
@@ -200,24 +221,32 @@ export interface DatabaseAdapter {
 
   /**
    * Calls a named stored procedure with parameters, inside a transaction.
-   * Always treated as write-class (effects can't be statically classified).
-   * @param name - Procedure name.
+   * Always treated as write-class (effects can't be statically classified). On Postgres this covers
+   * both procedures and functions, dispatched on the routine's catalog-reported kind; a function's
+   * scalar result appears in `rows` rather than `returnValue`, which is Postgres-`undefined`.
+   * @param name - Procedure (or, on Postgres, function) name.
    * @param params - Optional parameters. Local-only enforcement happens upstream.
    * @returns Rows returned, rows affected, and return value.
    * @throws {AdapterError} on execution failure; the message states rollback status.
+   * @throws {Error} if the name is not found, or is ambiguous/overloaded and cannot be resolved uniquely.
    */
   executeStoredProcedure(name: string, params?: Record<string, unknown>): Promise<ProcedureResult>;
 
   /**
-   * Runs a full script's contents, split into `GO`-delimited batches and executed sequentially
-   * inside a single transaction (all-or-nothing).
+   * Runs a full script's contents, split into batches (`GO`-delimited on SQL Server, `;`-delimited
+   * on Postgres, respecting dollar-quoted function bodies).
    * Local-only enforcement happens upstream. Not statement-sanitized — treat as untrusted content.
    * @param scriptText - Full script text (may contain multiple batches and DDL).
+   * @param transactional - Defaults to `true` (all batches inside a single all-or-nothing transaction).
+   *   Pass `false` to run every batch sequentially in autocommit instead — no rollback on failure, batches
+   *   before the failing one keep their effects. Required when the script contains `CREATE DATABASE`,
+   *   `DROP DATABASE`, or `ALTER DATABASE ... SET SINGLE_USER` (error 226 under the transactional default).
    * @returns Batches executed and cumulative rows affected.
-   * @throws {AdapterError} on any batch failure, naming the failing batch's index and source line range,
-   *   and stating whether the whole-script rollback actually succeeded (some DDL cannot run in a transaction at all).
+   * @throws {AdapterError} on any batch failure, naming the failing batch's index and source line range.
+   *   Transactional: also states whether the whole-script rollback actually succeeded (some DDL cannot run
+   *   inside a transaction at all). Non-transactional: states plainly that no rollback was attempted.
    */
-  executeScript(scriptText: string): Promise<ScriptResult>;
+  executeScript(scriptText: string, transactional?: boolean): Promise<ScriptResult>;
 
   /**
    * Lists tables, views, and stored procedures, optionally filtered to one schema.

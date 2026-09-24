@@ -8,11 +8,13 @@ export function registerListObjectsTools(server: McpServer, deps: ToolDeps): voi
     {
       title: "List Objects",
       description:
-        "List tables, views, and stored procedures in a project's SQL Server database, optionally " +
-        "filtered to one schema. System objects are excluded. Read-only — permitted against local or " +
-        "remote targets, remote behavior controlled by REMOTE_TARGET_POLICY ('read-only' permits it " +
-        "remotely, 'deny' blocks it too), same as execute_query. Use this to orient yourself in an " +
-        "unfamiliar database before writing a query, command, or stored procedure call.",
+        "List tables, views, and stored procedures/functions in a project's database (SQL Server or " +
+        "Postgres, per its .mcp-db.json), optionally filtered to one schema. System catalogs " +
+        "(sys.* / pg_catalog / information_schema) are excluded. On Postgres, materialized views are " +
+        "reported as type 'view' and partitioned tables as type 'table'. Read-only — permitted " +
+        "against local or remote targets, remote behavior controlled by REMOTE_TARGET_POLICY " +
+        "('read-only' permits it remotely, 'deny' blocks it too), same as execute_query. Use this to " +
+        "orient yourself in an unfamiliar database before writing a query, command, or procedure call.",
       inputSchema: {
         project: z.string(),
         configPath: z.string(),

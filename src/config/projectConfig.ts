@@ -5,8 +5,11 @@ import { z } from "zod";
 import { ConfigError } from "../errors.js";
 import type { ConnectionContext, DbKind } from "../adapters/DatabaseAdapter.js";
 
+// z.enum is sufficient today because every supported engine's config entry has the same shape
+// (host/port/database/userEnv/passwordEnv). If a future engine needs a differently-shaped entry,
+// switch this to z.discriminatedUnion("type", [...]) instead of widening the enum further.
 const mcpDbEntrySchema = z.object({
-  type: z.literal("sqlserver"),
+  type: z.enum(["sqlserver", "postgres"]),
   host: z.string(),
   port: z.number().int().positive().optional(),
   database: z.string(),

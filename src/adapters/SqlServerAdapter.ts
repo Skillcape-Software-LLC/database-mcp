@@ -5,6 +5,7 @@ import { splitGoBatches } from "./goBatchSplitter.js";
 import type {
   CommandResult,
   ConnectionContext,
+  ConnectOptions,
   DatabaseAdapter,
   DbKind,
   ForeignKeyInfo,
@@ -62,9 +63,10 @@ export class SqlServerAdapter implements DatabaseAdapter {
    * Establishes a connection to a SQL Server instance.
    * Resolves the hostname once to prevent DNS-rebinding between permission check and connect.
    * @param ctx - Connection credentials and target.
+   * @param options - Optional per-call behavior tuning (e.g. request timeout override).
    * @throws {AdapterError} if DNS resolution fails or the connection cannot be established.
    */
-  async connect(ctx: ConnectionContext): Promise<void> {
+  async connect(ctx: ConnectionContext, options?: ConnectOptions): Promise<void> {
     this.resolved = await resolveTarget(ctx.host);
 
     const config: sql.config = {
@@ -73,6 +75,7 @@ export class SqlServerAdapter implements DatabaseAdapter {
       database: ctx.database,
       user: ctx.user,
       password: ctx.password,
+      requestTimeout: options?.requestTimeoutMs,
       options: {
         encrypt: true,
         trustServerCertificate: true,
@@ -239,15 +242,44 @@ export class SqlServerAdapter implements DatabaseAdapter {
   }
 
   /**
-   * Executes a multi-batch script, split on `GO` delimiters, inside a single transaction.
+   * Executes a multi-batch script, split on `GO` delimiters.
    * @param scriptText - Full script (may contain DDL, comments, batches).
+   * @param transactional - Defaults to `true` (all batches inside a single all-or-nothing transaction).
+   *   Pass `false` to run every batch sequentially in autocommit instead — no rollback on any failure,
+   *   batches before the failing one keep their effects. Required when the script contains `CREATE DATABASE`,
+   *   `DROP DATABASE`, or `ALTER DATABASE ... SET SINGLE_USER`, which SQL Server refuses to run inside an
+   *   explicit transaction at all (error 226) — those statements have no path to success under the
+   *   transactional default.
    * @returns Batches executed and rows affected.
-   * @throws {AdapterError} on any batch failure, naming the failing batch's index and source line range,
-   *   and stating whether the whole-script rollback actually succeeded (some DDL cannot run in a transaction at all).
+   * @throws {AdapterError} on any batch failure, naming the failing batch's index and source line range.
+   *   Transactional: also states whether the whole-script rollback actually succeeded (some DDL cannot run
+   *   inside a transaction at all). Non-transactional: states plainly that no rollback was attempted.
    */
-  async executeScript(scriptText: string): Promise<ScriptResult> {
+  async executeScript(scriptText: string, transactional = true): Promise<ScriptResult> {
     const batches = splitGoBatches(scriptText);
     let currentBatchIndex = 0;
+
+    if (!transactional) {
+      const pool = this.requirePool();
+      let rowsAffected = 0;
+      try {
+        for (let i = 0; i < batches.length; i++) {
+          currentBatchIndex = i;
+          const request = pool.request();
+          const result = await request.batch(batches[i].text);
+          rowsAffected += sumRowsAffected(result.rowsAffected);
+        }
+        return { batchesExecuted: batches.length, rowsAffected };
+      } catch (err) {
+        const cause = err instanceof Error ? err.message : String(err);
+        const batch = batches[currentBatchIndex];
+        const location = batch ? ` (lines ${batch.startLine}-${batch.endLine})` : "";
+        throw new AdapterError(
+          `Script failed at batch ${currentBatchIndex + 1} of ${batches.length}${location} ` +
+            `(non-transactional — no rollback attempted; batches before this one persist): ${cause}`
+        );
+      }
+    }
 
     return this.runInTransaction(
       async (tx) => {
@@ -265,7 +297,7 @@ export class SqlServerAdapter implements DatabaseAdapter {
         const location = batch ? ` (lines ${batch.startLine}-${batch.endLine})` : "";
         return (
           `Script failed at batch ${currentBatchIndex + 1} of ${batches.length}${location} ` +
-          `(${describeRollbackStatus(rolledBack, note)}): ${cause}`
+          `(${describeRollbackStatus(rolledBack, note && `${note} — retry with transactional: false`)}): ${cause}`
         );
       }
     );
