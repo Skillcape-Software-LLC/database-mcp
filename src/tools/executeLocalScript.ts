@@ -2,7 +2,7 @@ import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { z } from "zod";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
-import { runTool, withConnection, type ToolDeps } from "./shared.js";
+import { connectionKeySchema, runTool, withConnection, type ToolDeps } from "./shared.js";
 
 export function registerExecuteLocalScriptTools(server: McpServer, deps: ToolDeps): void {
   server.registerTool(
@@ -12,7 +12,7 @@ export function registerExecuteLocalScriptTools(server: McpServer, deps: ToolDep
       description:
         "Run a full SQL script read from a local file (e.g. schema.sql) instead of an inline " +
         "statement — use this rather than execute_command when the script is too large to pass " +
-        "as a tool-call argument. `path` is resolved relative to configPath unless absolute. " +
+        "as a tool-call argument. `path` must be absolute. " +
         "Batching is engine-specific: on SQL Server the script is split on GO (the client-side " +
         "batch separator, including `GO <count>` repeats; GO inside comments or string literals is " +
         "not treated as a separator). On Postgres there is no GO — the script is split on top-level " +
@@ -30,19 +30,20 @@ export function registerExecuteLocalScriptTools(server: McpServer, deps: ToolDep
         "this at a trusted, project-owned script. On failure, the error names the exact failing " +
         "batch (index and source line range); transactional mode also states whether the rollback " +
         "actually succeeded (a handful of DDL forms can't run inside a transaction at all, in which " +
-        "case the error says so explicitly rather than falsely claiming a clean rollback).",
+        "case the error says so explicitly rather than falsely claiming a clean rollback). " +
+        "Schema changes go through the repo's own migration mechanism when it has one. SQL Server " +
+        "traps: for a dry syntax check, SET PARSEONLY ON must sit alone in its own GO batch, or the " +
+        "batch it shares really executes; CAST((SELECT ...) AS type) inside a PRINT concatenation fails " +
+        "with \"Incorrect syntax near 'AS'\" here even though the T-SQL is valid.",
       inputSchema: {
-        project: z.string(),
-        configPath: z.string(),
-        database: z.string(),
-        path: z.string(),
+        connection: connectionKeySchema,
+        path: z.string().refine((p) => path.isAbsolute(p), "path must be absolute"),
         transactional: z.boolean().optional(),
       },
     },
     runTool(async (input) => {
       return withConnection(deps, input, "execute_local_script", async (adapter) => {
-        const resolvedPath = path.isAbsolute(input.path) ? input.path : path.resolve(input.configPath, input.path);
-        const scriptText = await readFile(resolvedPath, "utf8");
+        const scriptText = await readFile(input.path, "utf8");
         return adapter.executeScript(scriptText, input.transactional ?? true);
       });
     })

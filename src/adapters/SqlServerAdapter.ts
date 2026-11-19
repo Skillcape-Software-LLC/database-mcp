@@ -70,7 +70,11 @@ export class SqlServerAdapter implements DatabaseAdapter {
     this.resolved = await resolveTarget(ctx.host);
 
     const config: sql.config = {
-      server: this.resolved.connectHost,
+      // Pin to the resolved IP only for local targets: that is the rebinding case that matters,
+      // since only local targets may run writes. Remote targets are read-only, so connecting by
+      // hostname is safe - and required for Azure SQL, whose gateway routes on the login's
+      // server name and rejects a bare IP.
+      server: this.resolved.isLocal ? this.resolved.connectHost : ctx.host,
       port: ctx.port,
       database: ctx.database,
       user: ctx.user,

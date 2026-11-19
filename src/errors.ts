@@ -1,4 +1,4 @@
-/** Thrown when server config or a project's `.mcp-db.json`/`.env` is missing, malformed, or mismatched. */
+/** Thrown when server config or the connection registry is missing or malformed, or a connection key is unknown. */
 export class ConfigError extends Error {
   constructor(message: string) {
     super(message);

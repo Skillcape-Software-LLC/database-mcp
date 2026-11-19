@@ -6,6 +6,7 @@ import { registerExecuteStoredProcedureTools } from "./executeStoredProcedure.js
 import { registerExecuteLocalScriptTools } from "./executeLocalScript.js";
 import { registerListObjectsTools } from "./listObjects.js";
 import { registerDescribeObjectTools } from "./describeObject.js";
+import { registerListConnectionsTools } from "./listConnections.js";
 
 export function registerAllTools(server: McpServer, deps: ToolDeps): void {
   registerExecuteQueryTools(server, deps);
@@ -14,4 +15,5 @@ export function registerAllTools(server: McpServer, deps: ToolDeps): void {
   registerExecuteLocalScriptTools(server, deps);
   registerListObjectsTools(server, deps);
   registerDescribeObjectTools(server, deps);
+  registerListConnectionsTools(server, deps);
 }

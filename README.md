@@ -2,7 +2,7 @@
 
 A controlled MCP gateway giving Claude Code **safe, permission-gated** SQL Server and PostgreSQL access scoped strictly to **local development and testing** environments. It runs ad-hoc queries, commands, and stored procedures/functions against local dev databases without ever putting production data at risk.
 
-The server is a generic "dumb executor": it holds **no** project connection config. Each project passes its own context per request; the project's environment files remain the single source of truth.
+The server is a generic "dumb executor". Each developer keeps a private connection registry (`~/.database-mcp/connections.env`) mapping shared connection keys like `alphasnap.crm.local` to hosts and credentials; consuming repos only document the keys in their `CLAUDE.md`.
 
 ## Status
 
@@ -19,7 +19,7 @@ npm run dev         # run the server from source over stdio
 
 ## Tools
 
-Every tool works against either engine — the project's `.mcp-db.json` picks the engine per database entry (see *Engine differences* below for what varies).
+Every tool takes a `connection` key and works against either engine — the key's registry entry picks the engine (see *Engine differences* below for what varies).
 
 - **`execute_query`** — read-only `SELECT`. Works against local or remote targets (remote per `REMOTE_TARGET_POLICY`). Statements are tokenized by a real, dialect-aware lexer (not a substring/regex match) and rejected if they contain a write- or admin-shaped keyword as a real token outside comments or string/identifier literals — the blocked keyword set differs per engine (see *Engine differences*). Fails closed — an unquoted identifier matching a blocked keyword is rejected too (quote it to escape: bracket-quote on SQL Server, e.g. `AS [exec]`; double-quote on Postgres, e.g. `AS "set"`).
 - **`execute_command`** — `INSERT`/`UPDATE`/`DELETE`/DDL. **Local-only, no exceptions.** Runs inside a transaction: committed on success, rolled back on failure with no partial changes (unless the statement is one the engine can't run inside a transaction at all — the error says so explicitly rather than claiming a clean rollback that didn't happen).
@@ -27,6 +27,7 @@ Every tool works against either engine — the project's `.mcp-db.json` picks th
 - **`execute_local_script`** — runs a full SQL script from a local file path (e.g. a large `schema.sql`) instead of an inline string, so big scripts don't have to be pasted as a tool-call argument. Batching is engine-specific (see *Engine differences*), and all batches run inside a single transaction by default — all-or-nothing. On failure, the error names the exact failing batch (index and source line range) and states whether the rollback actually succeeded. **Local-only, no exceptions**, and not statement-sanitized — only point it at a trusted, project-owned script.
 - **`list_objects`** — lists tables, views, and stored procedures/functions (optionally filtered to one schema). Read-only, same remote policy as `execute_query`.
 - **`describe_object`** — describes a single table/view (columns, primary key, foreign keys, indexes) or routine (parameter signature) by name. The intended way to learn a routine's parameters before calling `execute_stored_procedure`, since `EXEC`-based introspection is blocked by the sanitizer. If the name is ambiguous across schemas, the call fails with the qualified candidates rather than guessing. Read-only, same remote policy as `execute_query`.
+- **`list_connections`** - lists the keys in your connection registry (optionally by prefix) with host, database, local/remote classification, and permitted tools. Never returns credentials; makes no database connection.
 
 There is no separate seed or reset tool — seed/reset your local dev database with ordinary `execute_command` calls.
 
@@ -52,67 +53,59 @@ Once built (`npm run build`), register the stdio server:
 claude mcp add database-mcp -- node /absolute/path/to/database-mcp/dist/index.js
 ```
 
-## Onboarding a project
+## Connection registry
 
-Add two files to the project repo: a committed `.mcp-db.json` (connection shape + env-var **names**, never secret values) and a git-ignored `.env` (the secret values themselves). Claude's tool calls carry pointers only — `project`, `configPath` (the project directory), `database` (a key in `.mcp-db.json`) — never raw credentials.
+Connections live in one per-developer, never-committed file owned by this server - not in the consuming repos. Default location: `~/.database-mcp/connections.env` (`%USERPROFILE%\.database-mcp\connections.env` on Windows); override with `DB_CONNECTIONS_PATH` in this repo's `.env`. Start from the template:
 
-### `.mcp-db.json` schema
-
-```json
-{
-  "project": "my-project",
-  "databases": {
-    "main": {
-      "type": "sqlserver",
-      "host": "localhost",
-      "port": 1433,
-      "database": "MyProjectDb",
-      "userEnv": "MYPROJECT_DB_USER",
-      "passwordEnv": "MYPROJECT_DB_PASSWORD"
-    },
-    "analytics": {
-      "type": "postgres",
-      "host": "localhost",
-      "port": 5432,
-      "database": "MyProjectAnalyticsDb",
-      "userEnv": "MYPROJECT_PG_USER",
-      "passwordEnv": "MYPROJECT_PG_PASSWORD"
-    }
-  }
-}
+```bash
+mkdir -p ~/.database-mcp && cp connections.env.example ~/.database-mcp/connections.env
 ```
 
-| Field | Type | Required | Notes |
-|---|---|---|---|
-| `project` | string | yes | Must match the `project` value Claude passes per request, or the config is rejected. |
-| `databases` | object | yes | Map of database key → entry. The key (e.g. `"main"`) is what Claude passes as `database`. |
-| `databases[key].type` | `"sqlserver"` \| `"postgres"` | yes | Selects the adapter for this entry. |
-| `databases[key].host` | string | yes | Hostname or IP. Resolved once at connect time to determine local vs. remote (see *Permission Gate* below). |
-| `databases[key].port` | number | no | Defaults to the engine's standard port if omitted (1433 for SQL Server, 5432 for Postgres). |
-| `databases[key].database` | string | yes | Database name to connect to. |
-| `databases[key].userEnv` | string | yes | Name of the env var (in `.env`) holding the username — not the username itself. |
-| `databases[key].passwordEnv` | string | yes | Name of the env var (in `.env`) holding the password — not the password itself. |
-
-A malformed or unknown `.mcp-db.json` fails loudly at request time (a `ConfigError` naming every problem found) — it never silently falls back to a default connection.
-
-### Paired `.env` (git-ignored)
+Each line is `<client>.<database>.<env>.<field>=value`:
 
 ```
-MYPROJECT_DB_USER=sa
-MYPROJECT_DB_PASSWORD=your-local-dev-password
+alphasnap.crm.local.type=sqlserver
+alphasnap.crm.local.host=localhost
+alphasnap.crm.local.port=1433
+alphasnap.crm.local.database=AlphaSnapCrm
+alphasnap.crm.local.user=sa
+alphasnap.crm.local.password="your-local-dev-password"
 ```
 
-Both env vars named in the `.mcp-db.json` entry must be present or the request fails with a `ConfigError` naming the missing var — never a default or empty credential.
+| Field | Required | Notes |
+|---|---|---|
+| `type` | yes | `sqlserver` or `postgres`. Selects the adapter. |
+| `host` | yes | Hostname or IP. Resolved once at connect time to decide local vs. remote. |
+| `port` | no | Defaults to the engine's standard port (1433 / 5432). |
+| `database` | yes | Database name to connect to. |
+| `user` | yes | Login name. |
+| `password` | yes | Quote it if it contains `#`. |
+| `treatAsRemote` | no | `true` forces the gate to treat the target as remote even if it resolves to a private IP (e.g. production over VPN). Can only tighten the gate. Default `false`. |
 
-### Server-level config (this repo's own `.env`, not a project's)
+- **Keys are the team contract.** The key (`alphasnap.crm.local`) is the same for every developer and is documented in each consuming repo's `CLAUDE.md` (template: [`references/consumer-claude-md-template.md`](references/consumer-claude-md-template.md)). The values are per machine.
+- Every tool takes the key as its `connection` input. `list_connections` shows what's defined (never credentials).
+- The file is re-read on every tool call, so edits take effect without restarting the server. It is also validated at startup, and a missing or malformed file stops the server with a `ConfigError` listing every problem. Unknown fields (e.g. a typo like `passwrod`) are rejected. If a line is duplicated, the last one wins.
+- `execute_local_script` requires an absolute `path`.
 
-- `MCP_TRANSPORT` — transport mode (stdio is primary).
-- `REMOTE_TARGET_POLICY` — `read-only` (default; permits `execute_query` against remote targets) or `deny` (blocks `execute_query` remotely too). Never affects `execute_command`/`execute_stored_procedure`/`execute_local_script` — those are local-only unconditionally.
+### Migrating a repo off `.mcp-db.json`
+
+1. Copy each entry from the repo's old `.mcp-db.json` (+ the values from its `.env`) into your `connections.env` under a `client.database.env` key.
+2. Delete `.mcp-db.json` and the related `.env` variables from the repo.
+3. Paste the consumer template block into the repo's `CLAUDE.md` with its keys.
+
+### Server-level config (this repo's own `.env`)
+
+Read from this repo's root, never from the directory Claude Code launches the server in.
+
+- `MCP_TRANSPORT` - transport mode (stdio only).
+- `REMOTE_TARGET_POLICY` - `read-only` (default; permits the read-class tools against remote targets) or `deny` (blocks them remotely too). Never affects `execute_command`/`execute_stored_procedure`/`execute_local_script` - those are local-only unconditionally.
+- `DB_CONNECTIONS_PATH` - optional registry location (absolute, or relative to this repo's root).
 
 ### Permission gate
 
-Writes are gated on the **resolved connection target**, not request origin: `localhost`, loopback, or an RFC 1918 private range resolves to local; anything else is remote. `execute_command`, `execute_stored_procedure`, and `execute_local_script` run only against a local target — no override, no per-request confirmation, no allowlist. See `CLAUDE.md` → *Permission Gate* for the full rationale.
+Writes are gated on the **resolved connection target**, not the key's name or request origin: `localhost`, loopback, or an RFC 1918 private range resolves to local; anything else is remote. A key named `.local` that points at a public host is remote. `execute_command`, `execute_stored_procedure`, and `execute_local_script` run only against a local target - no override, no per-request confirmation, no allowlist. `treatAsRemote=true` can only make a connection stricter. See `CLAUDE.md` -> *Permission Gate* for the full rationale.
 
 ### Secrets
 
-Never commit `.env` or paste secret values into `.mcp-db.json`. Error messages returned by the server have credential values scrubbed via a single redaction chokepoint before they can appear in a response — but this is defense in depth, not a substitute for keeping secrets out of the committed config in the first place.
+Credentials exist only in your `connections.env`, outside every repo. Error messages returned by the server have credential values scrubbed via a single redaction chokepoint, and `list_connections` never returns `user` or `password`.
+

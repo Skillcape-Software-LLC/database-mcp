@@ -29,6 +29,7 @@ export interface ResolvedTarget {
  * else is resolved via DNS, and every resolved address must be private for
  * the target to count as local — this resolved address is also what the
  * adapter should connect to, so a host can't test local and connect remote.
+ * @param host - The configured hostname or IP address.
  * @throws {PermissionDeniedError} if the host cannot be resolved at all.
  */
 export async function resolveTarget(host: string): Promise<ResolvedTarget> {
@@ -67,14 +68,18 @@ export async function resolveTarget(host: string): Promise<ResolvedTarget> {
  */
 export type Gate = { isLocal: boolean; reason: string };
 
+/** Every gated tool name. */
+export const TOOL_NAMES = [
+  "execute_query",
+  "execute_command",
+  "execute_stored_procedure",
+  "execute_local_script",
+  "list_objects",
+  "describe_object",
+] as const;
+
 /** Valid tool names; used in permission gate enforcement. */
-export type ToolName =
-  | "execute_query"
-  | "execute_command"
-  | "execute_stored_procedure"
-  | "execute_local_script"
-  | "list_objects"
-  | "describe_object";
+export type ToolName = (typeof TOOL_NAMES)[number];
 
 /**
  * Read-class tools: permitted against local targets always, and against remote
@@ -86,12 +91,28 @@ const READ_CLASS_TOOLS: ReadonlySet<ToolName> = new Set(["execute_query", "list_
 /**
  * Turns a resolved target's locality into a gate decision with a human-readable reason.
  * @param target - The target host and its locality classification.
+ * @param treatAsRemote - Registry flag forcing a remote verdict; can only tighten the gate.
  * @returns A gate with the locality flag and explanatory reason.
  */
-export function evaluateTargetGate(target: { host: string; isLocal: boolean }): Gate {
+export function evaluateTargetGate(target: { host: string; isLocal: boolean }, treatAsRemote = false): Gate {
+  if (treatAsRemote) {
+    return { isLocal: false, reason: `target host '${target.host}' is marked treatAsRemote in the connection registry` };
+  }
   return target.isLocal
     ? { isLocal: true, reason: "target resolves to a local/private host" }
     : { isLocal: false, reason: `target host '${target.host}' is remote` };
+}
+
+/**
+ * Non-throwing form of `assertToolAllowed`, used to report permitted tools per connection.
+ * @param gate - The target's locality and reason from evaluateTargetGate.
+ * @param tool - Tool name to check.
+ * @param remotePolicy - Server policy controlling remote reads.
+ * @returns True if `tool` may run against a target with this gate decision.
+ */
+export function isToolAllowed(gate: Gate, tool: ToolName, remotePolicy: RemoteTargetPolicy): boolean {
+  if (gate.isLocal) return true;
+  return READ_CLASS_TOOLS.has(tool) && remotePolicy !== "deny";
 }
 
 /**
@@ -99,6 +120,9 @@ export function evaluateTargetGate(target: { host: string; isLocal: boolean }): 
  * Read-class tools (`execute_query`, `list_objects`, `describe_object`) may run
  * remotely subject to `remotePolicy`; every other (write-class) tool never runs
  * against a remote target, regardless of policy.
+ * @param gate - The target's locality and reason from evaluateTargetGate.
+ * @param tool - Tool name to check.
+ * @param remotePolicy - Server policy controlling remote reads.
  * @throws {PermissionDeniedError} if the tool is not allowed against this target.
  */
 export function assertToolAllowed(gate: Gate, tool: ToolName, remotePolicy: RemoteTargetPolicy): void {

@@ -1,6 +1,6 @@
 {
   "name": "database-mcp",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Controlled MCP gateway giving Claude Code safe, auditable database access scoped to local development and testing environments.",
   "type": "module",
   "bin": {

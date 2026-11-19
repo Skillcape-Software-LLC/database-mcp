@@ -2,13 +2,13 @@
 export type DbKind = "sqlserver" | "postgres";
 
 /**
- * Connection credentials and target, resolved from a project's `.mcp-db.json` + `.env` by `loadProjectConfig`.
- * Credentials are resolved from env vars only — never passed inline in tool payloads.
+ * Connection credentials and target, resolved from the per-developer connection registry by `resolveConnection`.
+ * Credentials live only in the registry file - never passed inline in tool payloads.
  * @property host - Server hostname or IP address.
  * @property port - Optional port; defaults to the database engine's standard.
  * @property database - Database name to connect to.
- * @property user - Optional username; resolved from env var.
- * @property password - Optional password; resolved from env var.
+ * @property user - Optional username; from the registry entry.
+ * @property password - Optional password; from the registry entry.
  */
 export interface ConnectionContext {
   host: string;

@@ -1,6 +1,7 @@
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
+import { z } from "zod";
 import type { ServerConfig } from "../config.js";
-import { loadProjectConfig } from "../config/projectConfig.js";
+import { CONNECTION_KEY_PATTERN, resolveConnection } from "../config/connectionRegistry.js";
 import { makeAdapter } from "../adapters/registry.js";
 import type { DatabaseAdapter, QueryResult } from "../adapters/DatabaseAdapter.js";
 import { evaluateTargetGate, assertToolAllowed, type ToolName } from "../permission/targetHostGate.js";
@@ -15,17 +16,18 @@ export interface ToolDeps {
 }
 
 /**
- * Pointer to a project's database configuration — never includes raw credentials.
- * Tools receive this; credentials are resolved from the project's `.env`.
- * @property project - Project name (must match `.mcp-db.json` for validation).
- * @property configPath - Absolute or relative path to the project directory containing `.mcp-db.json` and `.env`.
- * @property database - Named database entry in `.mcp-db.json`.
+ * Pointer to a connection registry entry - never includes raw credentials.
+ * @property connection - Registry key, e.g. `alphasnap.crm.local`.
  */
-export interface ProjectPointer {
-  project: string;
-  configPath: string;
-  database: string;
+export interface ConnectionPointer {
+  connection: string;
 }
+
+/** Shared zod field for the `connection` tool input. */
+export const connectionKeySchema = z
+  .string()
+  .regex(CONNECTION_KEY_PATTERN, "connection must be a registry key like 'client.database.env'")
+  .describe("Connection registry key (client.database.env). Call list_connections to discover keys.");
 
 /** Maximum rows returned to the client in a single result (prevents response bloat). */
 export const MAX_ROWS = 500;
@@ -41,7 +43,7 @@ const REQUEST_TIMEOUT_MS = 30 * 60 * 1000;
 /**
  * Caps rows returned to the client and flags truncation.
  * @param result - Full query result (may exceed MAX_ROWS).
- * @returns Result with capped row array and truncation flag.
+ * @returns Object with rowCount, truncation flag, and capped rows array.
  */
 export function summarizeRows(result: QueryResult): { rowCount: number; truncated: boolean; rows: unknown[] } {
   return {
@@ -54,7 +56,7 @@ export function summarizeRows(result: QueryResult): { rowCount: number; truncate
 /**
  * Serializes a tool result as pretty-printed JSON for the MCP response.
  * @param value - The result value (typically a summary object).
- * @returns MCP CallToolResult with the value as formatted text.
+ * @returns MCP CallToolResult with the value as formatted JSON text.
  */
 export function jsonResult(value: unknown): CallToolResult {
   return { content: [{ type: "text", text: JSON.stringify(value, null, 2) }] };
@@ -82,31 +84,31 @@ export function runTool<Args>(fn: (args: Args) => Promise<unknown>): (args: Args
 
 /**
  * Orchestrates the complete request pipeline for a tool call:
- * loads project config, connects an adapter, enforces the permission gate,
- * runs the handler, and disconnects in `finally`.
+ * resolves the connection key from the registry, connects an adapter, enforces the
+ * permission gate, runs the handler, and disconnects in `finally`.
  * @param deps - Shared dependencies (server config).
- * @param pointer - Project/database pointers (no credentials).
+ * @param pointer - Connection registry key (no credentials).
  * @param tool - Tool name for permission gate enforcement.
  * @param use - Handler function that executes the database operation.
  * @returns The handler's result.
- * @throws {ConfigError} if the project config cannot be loaded.
+ * @throws {ConfigError} if the registry is invalid or the key is not defined.
  * @throws {PermissionDeniedError} if the target is remote and the tool is write-class.
  * @throws {AdapterError} if the connection or operation fails.
  * @template T - The handler's return type.
  */
 export async function withConnection<T>(
   deps: ToolDeps,
-  pointer: ProjectPointer,
+  pointer: ConnectionPointer,
   tool: ToolName,
   use: (adapter: DatabaseAdapter) => Promise<T>
 ): Promise<T> {
-  const projectConfig = await loadProjectConfig(pointer.configPath, pointer.database, pointer.project);
-  const adapter = makeAdapter(projectConfig.type);
-  const secrets = [projectConfig.connection.user, projectConfig.connection.password];
+  const entry = await resolveConnection(deps.config.connectionsPath, pointer.connection);
+  const adapter = makeAdapter(entry.type);
+  const secrets = [entry.connection.user, entry.connection.password];
 
   try {
-    await adapter.connect(projectConfig.connection, { requestTimeoutMs: REQUEST_TIMEOUT_MS });
-    const gate = evaluateTargetGate(adapter.describeTarget());
+    await adapter.connect(entry.connection, { requestTimeoutMs: REQUEST_TIMEOUT_MS });
+    const gate = evaluateTargetGate(adapter.describeTarget(), entry.treatAsRemote);
     assertToolAllowed(gate, tool, deps.config.remoteTargetPolicy);
     return await use(adapter);
   } catch (err) {

@@ -1,24 +1,40 @@
-import "dotenv/config";
+import os from "node:os";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import dotenv from "dotenv";
 import { ConfigError } from "./errors.js";
 
-/** Controls whether `execute_query` is permitted against remote targets. */
+/**
+ * The database-mcp repo root (parent of `src/` or `dist/`). The server's `.env` is read from here,
+ * not the process working directory - Claude Code launches the server with the consuming repo as
+ * its CWD, and that repo's `.env` must not be able to change server policy.
+ */
+export const SERVER_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+
+/** Default registry location: `~/.database-mcp/connections.env`. */
+const DEFAULT_CONNECTIONS_PATH = path.join(os.homedir(), ".database-mcp", "connections.env");
+
+/** Controls whether read-class tools are permitted against remote targets. */
 export type RemoteTargetPolicy = "read-only" | "deny";
 
 /**
- * Server-level configuration resolved from `process.env` at startup.
- * @property transport - Only "stdio" is supported in M1.
+ * Server-level configuration resolved from the server's `.env` at startup.
+ * @property transport - Only "stdio" is supported.
  * @property remoteTargetPolicy - "read-only" permits remote reads; "deny" blocks them too.
+ * @property connectionsPath - Absolute path to the per-developer connection registry.
  */
 export interface ServerConfig {
   transport: "stdio";
   remoteTargetPolicy: RemoteTargetPolicy;
+  connectionsPath: string;
 }
 
 /**
- * Loads and validates server-level configuration from `process.env`.
+ * Loads and validates server-level configuration from `<SERVER_ROOT>/.env` and `process.env`.
  * @throws {ConfigError} listing every missing/malformed setting, so the server fails fast at startup.
  */
 export function loadConfig(): ServerConfig {
+  dotenv.config({ path: path.join(SERVER_ROOT, ".env") });
   const problems: string[] = [];
 
   const transportRaw = process.env.MCP_TRANSPORT ?? "stdio";
@@ -35,8 +51,10 @@ export function loadConfig(): ServerConfig {
     throw new ConfigError(`Invalid server configuration:\n- ${problems.join("\n- ")}`);
   }
 
+  const connectionsRaw = process.env.DB_CONNECTIONS_PATH;
   return {
     transport: "stdio",
     remoteTargetPolicy: remotePolicyRaw as RemoteTargetPolicy,
+    connectionsPath: connectionsRaw ? path.resolve(SERVER_ROOT, connectionsRaw) : DEFAULT_CONNECTIONS_PATH,
   };
 }

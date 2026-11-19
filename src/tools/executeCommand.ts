@@ -1,6 +1,6 @@
 import { z } from "zod";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
-import { runTool, withConnection, type ToolDeps } from "./shared.js";
+import { connectionKeySchema, runTool, withConnection, type ToolDeps } from "./shared.js";
 
 export function registerExecuteCommandTools(server: McpServer, deps: ToolDeps): void {
   server.registerTool(
@@ -8,8 +8,8 @@ export function registerExecuteCommandTools(server: McpServer, deps: ToolDeps): 
     {
       title: "Execute Command",
       description:
-        "Run an INSERT/UPDATE/DELETE/DDL statement against a project's database (SQL Server or " +
-        "Postgres, per its .mcp-db.json). LOCAL TARGETS ONLY — refused outright against any target " +
+        "Run an INSERT/UPDATE/DELETE/DDL statement against the database named by `connection` (SQL Server or " +
+        "Postgres, per its connection registry entry). LOCAL TARGETS ONLY — refused outright against any target " +
         "that doesn't resolve to localhost, loopback, or an RFC 1918 private range, with no override. " +
         "Not statement-sanitized: any statement is accepted as long as the target is local. Named " +
         "parameters use @name on SQL Server and :name on Postgres. By default runs inside a " +
@@ -22,9 +22,7 @@ export function registerExecuteCommandTools(server: McpServer, deps: ToolDeps): 
         "roll back DDL cleanly, so a failed transactional script or command there leaves nothing " +
         "behind — SQL Server's rollback has the handful of exceptions listed above.",
       inputSchema: {
-        project: z.string(),
-        configPath: z.string(),
-        database: z.string(),
+        connection: connectionKeySchema,
         statement: z.string(),
         params: z.record(z.unknown()).optional(),
         transactional: z.boolean().optional(),

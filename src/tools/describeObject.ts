@@ -1,6 +1,6 @@
 import { z } from "zod";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
-import { runTool, withConnection, type ToolDeps } from "./shared.js";
+import { connectionKeySchema, runTool, withConnection, type ToolDeps } from "./shared.js";
 
 export function registerDescribeObjectTools(server: McpServer, deps: ToolDeps): void {
   server.registerTool(
@@ -8,8 +8,8 @@ export function registerDescribeObjectTools(server: McpServer, deps: ToolDeps): 
     {
       title: "Describe Object",
       description:
-        "Describe a single table, view, or stored procedure/function by name in a project's database " +
-        "(SQL Server or Postgres, per its .mcp-db.json). For a table or view, returns columns " +
+        "Describe a single table, view, or stored procedure/function by name in the database named by `connection` " +
+        "(SQL Server or Postgres, per its connection registry entry). For a table or view, returns columns " +
         "(name/type/nullable/identity/default), primary key, foreign keys, and indexes — on Postgres, " +
         "'identity' covers both GENERATED ... AS IDENTITY columns and serial-defaulted columns. For a " +
         "routine, returns its parameter signature (name/type/output/has-default) — this is the " +
@@ -21,9 +21,7 @@ export function registerDescribeObjectTools(server: McpServer, deps: ToolDeps): 
         "since 'schema' alone cannot disambiguate that case. Read-only — permitted against local or " +
         "remote targets, remote behavior controlled by REMOTE_TARGET_POLICY, same as execute_query.",
       inputSchema: {
-        project: z.string(),
-        configPath: z.string(),
-        database: z.string(),
+        connection: connectionKeySchema,
         name: z.string(),
         schema: z.string().optional(),
       },

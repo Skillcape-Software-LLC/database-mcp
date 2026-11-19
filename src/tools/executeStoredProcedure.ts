@@ -1,6 +1,6 @@
 import { z } from "zod";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
-import { runTool, summarizeRows, withConnection, type ToolDeps } from "./shared.js";
+import { connectionKeySchema, runTool, summarizeRows, withConnection, type ToolDeps } from "./shared.js";
 
 export function registerExecuteStoredProcedureTools(server: McpServer, deps: ToolDeps): void {
   server.registerTool(
@@ -9,7 +9,7 @@ export function registerExecuteStoredProcedureTools(server: McpServer, deps: Too
       title: "Execute Stored Procedure",
       description:
         "Call a named stored procedure (SQL Server) or function/procedure (Postgres) with parameters " +
-        "against a project's database. LOCAL TARGETS ONLY — refused outright against any non-local " +
+        "against the database named by `connection`. LOCAL TARGETS ONLY — refused outright against any non-local " +
         "target, no exceptions. Always treated as write-class regardless of what the routine actually " +
         "does internally, since its effects can't be statically classified. Returns any result rows " +
         "plus rows-affected and the return value. On Postgres, dispatch is based on the routine's " +
@@ -20,9 +20,7 @@ export function registerExecuteStoredProcedureTools(server: McpServer, deps: Too
         "transaction — committed on success, rolled back on failure with no partial changes (the " +
         "error states rollback status explicitly).",
       inputSchema: {
-        project: z.string(),
-        configPath: z.string(),
-        database: z.string(),
+        connection: connectionKeySchema,
         procedure: z.string(),
         params: z.record(z.unknown()).optional(),
       },
