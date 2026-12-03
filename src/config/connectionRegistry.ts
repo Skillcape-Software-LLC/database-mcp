@@ -12,7 +12,7 @@ import type { ConnectionContext, DbKind } from "../adapters/DatabaseAdapter.js";
  */
 export const CONNECTION_KEY_PATTERN = /^[a-z0-9][a-z0-9-]*(\.[a-z0-9][a-z0-9-]*){2}$/;
 
-const FIELDS = ["type", "host", "port", "database", "user", "password", "treatAsRemote"] as const;
+const FIELDS = ["type", "host", "port", "database", "user", "password", "treatAsRemote", "treatAsShared"] as const;
 type Field = (typeof FIELDS)[number];
 const FIELD_SET: ReadonlySet<string> = new Set(FIELDS);
 
@@ -26,6 +26,7 @@ const entrySchema = z.object({
   user: z.string().min(1),
   password: z.string().min(1),
   treatAsRemote: z.enum(["true", "false"]).optional(),
+  treatAsShared: z.enum(["true", "false"]).optional(),
 });
 
 /**
@@ -33,12 +34,16 @@ const entrySchema = z.object({
  * @property type - Database backend type.
  * @property connection - Resolved connection target and credentials.
  * @property treatAsRemote - When true, the gate treats the target as remote even if it resolves
- *   to a private address (e.g. production reached over VPN). Can only tighten the gate.
+ *   to a private address (e.g. production reached over VPN). Tightens the gate.
+ * @property treatAsShared - When true, the gate classifies the target as `shared` whatever it
+ *   resolves to: a restricted write tier (writes, procs and scripts allowed; destructive DDL
+ *   denied best-effort). Mutually exclusive with `treatAsRemote`.
  */
 export interface ConnectionEntry {
   type: DbKind;
   connection: ConnectionContext;
   treatAsRemote: boolean;
+  treatAsShared: boolean;
 }
 
 /** All registry entries, keyed by connection key. */
@@ -50,7 +55,8 @@ export type ConnectionRegistry = ReadonlyMap<string, ConnectionEntry>;
  * @param text - Raw file contents.
  * @param sourcePath - File path, used only in error messages.
  * @returns The validated registry.
- * @throws {ConfigError} listing every malformed key, unknown field, or failed validation at once.
+ * @throws {ConfigError} listing every malformed key, unknown field, failed validation, or entry with
+ *   both `treatAsRemote` and `treatAsShared` set, at once.
  */
 export function parseConnectionRegistry(text: string, sourcePath: string): ConnectionRegistry {
   const problems: string[] = [];
@@ -83,10 +89,15 @@ export function parseConnectionRegistry(text: string, sourcePath: string): Conne
       continue;
     }
     const e = result.data;
+    if (e.treatAsRemote === "true" && e.treatAsShared === "true") {
+      problems.push(`'${connKey}': treatAsRemote and treatAsShared are mutually exclusive`);
+      continue;
+    }
     registry.set(connKey, {
       type: e.type,
       connection: { host: e.host, port: e.port, database: e.database, user: e.user, password: e.password },
       treatAsRemote: e.treatAsRemote === "true",
+      treatAsShared: e.treatAsShared === "true",
     });
   }
 

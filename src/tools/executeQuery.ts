@@ -12,6 +12,7 @@ export function registerExecuteQueryTools(server: McpServer, deps: ToolDeps): vo
         "Run a read-only SELECT (or WITH ... SELECT) against the database named by `connection` (SQL Server or " +
         "Postgres, per its connection registry entry). Permitted against local or remote targets — remote behavior " +
         "controlled by REMOTE_TARGET_POLICY ('read-only' permits remote reads, 'deny' blocks them too). " +
+        "Shared targets (registry treatAsShared): permitted unless REMOTE_TARGET_POLICY=deny. " +
         "The statement is tokenized by a real, dialect-aware lexer (not a substring/regex match) and " +
         "rejected if it contains any write- or admin-shaped keyword as a real token outside comments or " +
         "string/identifier literals — use execute_command or execute_stored_procedure for writes. On SQL " +

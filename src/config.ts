@@ -14,13 +14,17 @@ export const SERVER_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.u
 /** Default registry location: `~/.database-mcp/connections.env`. */
 const DEFAULT_CONNECTIONS_PATH = path.join(os.homedir(), ".database-mcp", "connections.env");
 
-/** Controls whether read-class tools are permitted against remote targets. */
+/**
+ * Controls non-local targets. `read-only` permits read-class tools against remote targets and every
+ * shared-tier tool against `treatAsShared` targets; `deny` blocks every tool against both.
+ */
 export type RemoteTargetPolicy = "read-only" | "deny";
 
 /**
  * Server-level configuration resolved from the server's `.env` at startup.
  * @property transport - Only "stdio" is supported.
- * @property remoteTargetPolicy - "read-only" permits remote reads; "deny" blocks them too.
+ * @property remoteTargetPolicy - "read-only" permits remote reads and shared-tier tools; "deny" blocks
+ *   every tool against remote and shared targets.
  * @property connectionsPath - Absolute path to the per-developer connection registry.
  */
 export interface ServerConfig {

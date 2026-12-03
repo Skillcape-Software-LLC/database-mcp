@@ -4,7 +4,7 @@ import type { ServerConfig } from "../config.js";
 import { CONNECTION_KEY_PATTERN, resolveConnection } from "../config/connectionRegistry.js";
 import { makeAdapter } from "../adapters/registry.js";
 import type { DatabaseAdapter, QueryResult } from "../adapters/DatabaseAdapter.js";
-import { evaluateTargetGate, assertToolAllowed, type ToolName } from "../permission/targetHostGate.js";
+import { evaluateTargetGate, assertToolAllowed, type Gate, type ToolName } from "../permission/targetHostGate.js";
 import { redact } from "../util/redact.js";
 
 /**
@@ -89,10 +89,11 @@ export function runTool<Args>(fn: (args: Args) => Promise<unknown>): (args: Args
  * @param deps - Shared dependencies (server config).
  * @param pointer - Connection registry key (no credentials).
  * @param tool - Tool name for permission gate enforcement.
- * @param use - Handler function that executes the database operation.
+ * @param use - Handler function that executes the database operation; receives the connected adapter
+ *   and the gate decision (so write tools can apply shared-tier statement checks).
  * @returns The handler's result.
  * @throws {ConfigError} if the registry is invalid or the key is not defined.
- * @throws {PermissionDeniedError} if the target is remote and the tool is write-class.
+ * @throws {PermissionDeniedError} if the tool is not permitted against the target's classification.
  * @throws {AdapterError} if the connection or operation fails.
  * @template T - The handler's return type.
  */
@@ -100,7 +101,7 @@ export async function withConnection<T>(
   deps: ToolDeps,
   pointer: ConnectionPointer,
   tool: ToolName,
-  use: (adapter: DatabaseAdapter) => Promise<T>
+  use: (adapter: DatabaseAdapter, gate: Gate) => Promise<T>
 ): Promise<T> {
   const entry = await resolveConnection(deps.config.connectionsPath, pointer.connection);
   const adapter = makeAdapter(entry.type);
@@ -108,9 +109,9 @@ export async function withConnection<T>(
 
   try {
     await adapter.connect(entry.connection, { requestTimeoutMs: REQUEST_TIMEOUT_MS });
-    const gate = evaluateTargetGate(adapter.describeTarget(), entry.treatAsRemote);
+    const gate = evaluateTargetGate(adapter.describeTarget(), entry.treatAsRemote, entry.treatAsShared);
     assertToolAllowed(gate, tool, deps.config.remoteTargetPolicy);
-    return await use(adapter);
+    return await use(adapter, gate);
   } catch (err) {
     if (err instanceof Error) {
       err.message = redact(err.message, secrets);

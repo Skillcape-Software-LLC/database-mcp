@@ -9,8 +9,9 @@ export function registerExecuteStoredProcedureTools(server: McpServer, deps: Too
       title: "Execute Stored Procedure",
       description:
         "Call a named stored procedure (SQL Server) or function/procedure (Postgres) with parameters " +
-        "against the database named by `connection`. LOCAL TARGETS ONLY — refused outright against any non-local " +
-        "target, no exceptions. Always treated as write-class regardless of what the routine actually " +
+        "against the database named by `connection`. LOCAL OR SHARED TARGETS ONLY - refused outright against " +
+        "any remote target, no exceptions. On a shared target (registry treatAsShared) the routine runs " +
+        "unchecked: its internals are not inspected by the shared-tier deny-list. Always treated as write-class regardless of what the routine actually " +
         "does internally, since its effects can't be statically classified. Returns any result rows " +
         "plus rows-affected and the return value. On Postgres, dispatch is based on the routine's " +
         "catalog-reported kind: a procedure runs via CALL with rows: []; a function runs via SELECT * " +

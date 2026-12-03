@@ -418,6 +418,18 @@ export class PostgresAdapter implements DatabaseAdapter {
 
     const target = candidates[0];
 
+    // Saved source: pg_get_viewdef for a view or materialized view, pg_get_functiondef for a
+    // function or procedure (prokind f/p only, so never an aggregate, which it rejects). A NULL
+    // leaves `definition` absent rather than failing the describe.
+    let definition: string | undefined;
+    if (target.objKind === "view" || target.objKind === "procedure") {
+      const defSql = target.objKind === "view"
+        ? `SELECT pg_catalog.pg_get_viewdef($1::oid, true) AS "def"`
+        : `SELECT pg_catalog.pg_get_functiondef($1::oid) AS "def"`;
+      const defRows = await this.queryCatalog<{ def: string | null }>(defSql, [target.oid]);
+      definition = defRows[0]?.def ?? undefined;
+    }
+
     if (target.objKind === "procedure") {
       const parameters = await this.queryCatalog<{
         paramName: string;
@@ -446,6 +458,7 @@ export class PostgresAdapter implements DatabaseAdapter {
           output: p.paramMode === "o" || p.paramMode === "b" || p.paramMode === "t",
           hasDefault: p.hasDefault,
         })),
+        ...(definition !== undefined ? { definition } : {}),
       };
     }
 
@@ -549,6 +562,7 @@ export class PostgresAdapter implements DatabaseAdapter {
       primaryKey: primaryKeyRows.map((r) => r.colName),
       foreignKeys,
       indexes,
+      ...(definition !== undefined ? { definition } : {}),
     };
   }
 }

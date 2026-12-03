@@ -17,6 +17,7 @@ across the team; each developer maps them to hosts/credentials in their own
 | Key | Purpose | Expected access |
 |---|---|---|
 | `alphasnap.crm.local` | Local dev CRM | local: read + write + procs + scripts |
+| `alphasnap.crm.shared` | Shared dev CRM | shared: read + write + procs + scripts; no DROP/TRUNCATE/rename (best-effort) |
 | `alphasnap.crm.prod`  | Production CRM | remote: execute_query, list_objects, describe_object only |
 
 - Pass the key as `connection` on every database-mcp tool call.

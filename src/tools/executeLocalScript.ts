@@ -3,7 +3,12 @@ import path from "node:path";
 import { z } from "zod";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { connectionKeySchema, runTool, withConnection, type ToolDeps } from "./shared.js";
+import { assertSharedTierStatement } from "../validation/queryValidator.js";
 
+/**
+ * Registers the `execute_local_script` tool. On `shared` targets the whole script is checked by
+ * `assertSharedTierStatement` before any batch runs, so a refusal executes nothing.
+ */
 export function registerExecuteLocalScriptTools(server: McpServer, deps: ToolDeps): void {
   server.registerTool(
     "execute_local_script",
@@ -25,9 +30,17 @@ export function registerExecuteLocalScriptTools(server: McpServer, deps: ToolDep
         "keep their effects) — required when the script contains a statement the engine refuses to " +
         "run inside a transaction at all (SQL Server: CREATE DATABASE, DROP DATABASE, ALTER DATABASE " +
         "... SET SINGLE_USER, error 226; Postgres: CREATE DATABASE, DROP DATABASE, CREATE INDEX " +
-        "CONCURRENTLY, REINDEX CONCURRENTLY, VACUUM, SQLSTATE 25001). LOCAL TARGETS ONLY — refused " +
-        "outright against any non-local target, no exceptions. Not statement-sanitized: only point " +
-        "this at a trusted, project-owned script. On failure, the error names the exact failing " +
+        "CONCURRENTLY, REINDEX CONCURRENTLY, VACUUM, SQLSTATE 25001). LOCAL OR SHARED TARGETS ONLY. On a " +
+        "local target the script is not statement-sanitized: only point this at a trusted, project-owned " +
+        "script. On a shared target the whole script is checked before any batch runs (a refusal " +
+        "executes nothing). " +
+        "On a shared target (registry treatAsShared) the SQL text is first checked against a " +
+        "best-effort deny-list - refused if it contains DROP, TRUNCATE, DATABASE, rename (SQL Server " +
+        "sp_rename, Postgres RENAME), partition SWITCH/DETACH, DISABLE, GRANT/REVOKE, or server-admin " +
+        "keywords as a real token; DML, CREATE, CREATE OR ALTER/REPLACE, non-dropping ALTER, and EXEC/CALL/" +
+        "DO are allowed. Dynamic SQL and routine bodies are not inspected, so this is a guard, not a " +
+        "guarantee - never use dynamic SQL to get around it. Refused outright against remote targets. " +
+        "On failure, the error names the exact failing " +
         "batch (index and source line range); transactional mode also states whether the rollback " +
         "actually succeeded (a handful of DDL forms can't run inside a transaction at all, in which " +
         "case the error says so explicitly rather than falsely claiming a clean rollback). " +
@@ -42,8 +55,11 @@ export function registerExecuteLocalScriptTools(server: McpServer, deps: ToolDep
       },
     },
     runTool(async (input) => {
-      return withConnection(deps, input, "execute_local_script", async (adapter) => {
+      return withConnection(deps, input, "execute_local_script", async (adapter, gate) => {
         const scriptText = await readFile(input.path, "utf8");
+        if (gate.classification === "shared") {
+          assertSharedTierStatement(scriptText, adapter.kind, "execute_local_script", adapter.describeTarget().host);
+        }
         return adapter.executeScript(scriptText, input.transactional ?? true);
       });
     })

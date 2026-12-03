@@ -157,14 +157,18 @@ export interface TableDescription {
   primaryKey: string[];
   foreignKeys: ForeignKeyInfo[];
   indexes: IndexInfo[];
+  /** Saved source of a view (never set for a table). Absent when the engine withholds it (encrypted, or no VIEW DEFINITION permission). */
+  definition?: string;
 }
 
-/** Description of a stored procedure: its parameter signature. */
+/** Description of a stored procedure: its parameter signature and saved source. */
 export interface ProcedureDescription {
   kind: "procedure";
   schema: string;
   name: string;
   parameters: ParameterInfo[];
+  /** Saved source of the routine. Absent when the engine withholds it (encrypted, or no VIEW DEFINITION permission). */
+  definition?: string;
 }
 
 /** Result of `describeObject` — a table/view shape or a procedure shape, discriminated by `kind`. */

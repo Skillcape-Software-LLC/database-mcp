@@ -13,7 +13,8 @@ export function registerListObjectsTools(server: McpServer, deps: ToolDeps): voi
         "(sys.* / pg_catalog / information_schema) are excluded. On Postgres, materialized views are " +
         "reported as type 'view' and partitioned tables as type 'table'. Read-only — permitted " +
         "against local or remote targets, remote behavior controlled by REMOTE_TARGET_POLICY " +
-        "('read-only' permits it remotely, 'deny' blocks it too), same as execute_query. Use this to " +
+        "('read-only' permits it remotely, 'deny' blocks it too), same as execute_query; shared " +
+        "targets are permitted unless REMOTE_TARGET_POLICY=deny. Use this to " +
         "orient yourself in an unfamiliar database before writing a query, command, or procedure call.",
       inputSchema: {
         connection: connectionKeySchema,

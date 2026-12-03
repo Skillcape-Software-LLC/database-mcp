@@ -62,11 +62,20 @@ export async function resolveTarget(host: string): Promise<ResolvedTarget> {
 }
 
 /**
- * Encodes a target's locality and a human-readable justification for permission enforcement.
- * @property isLocal - True if the target is localhost, loopback, or RFC 1918 private range.
- * @property reason - Explanatory message for audit/error logging.
+ * Gate classification of a target:
+ * - `local` - localhost, loopback, or RFC 1918 private range; every tool permitted.
+ * - `shared` - registry entry marked `treatAsShared`; every tool permitted unless
+ *   `REMOTE_TARGET_POLICY=deny`, with a best-effort destructive-DDL deny-list on command/script text.
+ * - `remote` - anything else, or `treatAsRemote`; read-class tools only, subject to policy.
  */
-export type Gate = { isLocal: boolean; reason: string };
+export type TargetClassification = "local" | "shared" | "remote";
+
+/**
+ * Encodes a target's classification and a human-readable justification for permission enforcement.
+ * @property classification - The gate tier the target falls into.
+ * @property reason - Explanatory message for error reporting.
+ */
+export type Gate = { classification: TargetClassification; reason: string };
 
 /** Every gated tool name. */
 export const TOOL_NAMES = [
@@ -83,60 +92,94 @@ export type ToolName = (typeof TOOL_NAMES)[number];
 
 /**
  * Read-class tools: permitted against local targets always, and against remote
- * targets subject to `REMOTE_TARGET_POLICY`. Every other tool is write-class —
- * local-only, no exceptions.
+ * targets subject to `REMOTE_TARGET_POLICY`. Every other tool is write-class -
+ * local or shared only, never remote.
  */
 const READ_CLASS_TOOLS: ReadonlySet<ToolName> = new Set(["execute_query", "list_objects", "describe_object"]);
 
 /**
- * Turns a resolved target's locality into a gate decision with a human-readable reason.
- * @param target - The target host and its locality classification.
- * @param treatAsRemote - Registry flag forcing a remote verdict; can only tighten the gate.
- * @returns A gate with the locality flag and explanatory reason.
+ * Tools permitted against a `shared` target. Listed explicitly so a future tool is denied on
+ * shared targets until it is deliberately added here.
  */
-export function evaluateTargetGate(target: { host: string; isLocal: boolean }, treatAsRemote = false): Gate {
+const SHARED_TIER_TOOLS: ReadonlySet<ToolName> = new Set([
+  "execute_query",
+  "execute_command",
+  "execute_stored_procedure",
+  "execute_local_script",
+  "list_objects",
+  "describe_object",
+]);
+
+/**
+ * Turns a resolved target and the registry flags into a gate decision with a human-readable reason.
+ * Precedence: `treatAsRemote` > `treatAsShared` > host resolution.
+ * @param target - The target host and its locality classification.
+ * @param treatAsRemote - Registry flag forcing a `remote` verdict.
+ * @param treatAsShared - Registry flag forcing a `shared` verdict.
+ * @returns A gate with the classification and explanatory reason.
+ */
+export function evaluateTargetGate(
+  target: { host: string; isLocal: boolean },
+  treatAsRemote = false,
+  treatAsShared = false
+): Gate {
   if (treatAsRemote) {
-    return { isLocal: false, reason: `target host '${target.host}' is marked treatAsRemote in the connection registry` };
+    return {
+      classification: "remote",
+      reason: `target host '${target.host}' is marked treatAsRemote in the connection registry`,
+    };
+  }
+  if (treatAsShared) {
+    return {
+      classification: "shared",
+      reason: `target host '${target.host}' is marked treatAsShared in the connection registry`,
+    };
   }
   return target.isLocal
-    ? { isLocal: true, reason: "target resolves to a local/private host" }
-    : { isLocal: false, reason: `target host '${target.host}' is remote` };
+    ? { classification: "local", reason: "target resolves to a local/private host" }
+    : { classification: "remote", reason: `target host '${target.host}' is remote` };
 }
 
 /**
  * Non-throwing form of `assertToolAllowed`, used to report permitted tools per connection.
- * @param gate - The target's locality and reason from evaluateTargetGate.
+ * @param gate - The target's classification and reason from evaluateTargetGate.
  * @param tool - Tool name to check.
- * @param remotePolicy - Server policy controlling remote reads.
+ * @param remotePolicy - Server policy controlling non-local targets.
  * @returns True if `tool` may run against a target with this gate decision.
  */
 export function isToolAllowed(gate: Gate, tool: ToolName, remotePolicy: RemoteTargetPolicy): boolean {
-  if (gate.isLocal) return true;
-  return READ_CLASS_TOOLS.has(tool) && remotePolicy !== "deny";
+  switch (gate.classification) {
+    case "local":
+      return true;
+    case "shared":
+      return remotePolicy !== "deny" && SHARED_TIER_TOOLS.has(tool);
+    case "remote":
+      return remotePolicy !== "deny" && READ_CLASS_TOOLS.has(tool);
+  }
 }
 
 /**
  * Enforces tool-level eligibility against a gate decision.
- * Read-class tools (`execute_query`, `list_objects`, `describe_object`) may run
- * remotely subject to `remotePolicy`; every other (write-class) tool never runs
- * against a remote target, regardless of policy.
- * @param gate - The target's locality and reason from evaluateTargetGate.
+ * Local targets permit every tool. Shared targets permit every tool in `SHARED_TIER_TOOLS`
+ * unless `remotePolicy` is `deny`. Remote targets permit only read-class tools
+ * (`execute_query`, `list_objects`, `describe_object`), and only when `remotePolicy` allows it;
+ * write-class tools never run against a remote target, regardless of policy.
+ * @param gate - The target's classification and reason from evaluateTargetGate.
  * @param tool - Tool name to check.
- * @param remotePolicy - Server policy controlling remote reads.
+ * @param remotePolicy - Server policy controlling non-local targets.
  * @throws {PermissionDeniedError} if the tool is not allowed against this target.
  */
 export function assertToolAllowed(gate: Gate, tool: ToolName, remotePolicy: RemoteTargetPolicy): void {
-  if (gate.isLocal) return;
+  if (isToolAllowed(gate, tool, remotePolicy)) return;
 
-  if (READ_CLASS_TOOLS.has(tool)) {
-    if (remotePolicy === "deny") {
-      throw new PermissionDeniedError(`${tool} blocked: ${gate.reason} and REMOTE_TARGET_POLICY=deny.`);
-    }
-    return;
+  if (remotePolicy === "deny" && gate.classification !== "local") {
+    throw new PermissionDeniedError(`${tool} blocked: ${gate.reason} and REMOTE_TARGET_POLICY=deny.`);
   }
-
+  if (gate.classification === "shared") {
+    throw new PermissionDeniedError(`${tool} blocked: ${gate.reason}, and ${tool} is not permitted on shared targets.`);
+  }
   throw new PermissionDeniedError(
     `${tool} blocked: ${gate.reason}. This server only permits writes, stored procedure calls, ` +
-      `and script execution against a local target — never remote, regardless of policy.`
+      `and script execution against a local or treatAsShared target - never remote, regardless of policy.`
   );
 }

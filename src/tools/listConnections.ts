@@ -19,8 +19,9 @@ export function registerListConnectionsTools(server: McpServer, deps: ToolDeps):
       description:
         "List the connection keys defined in this developer's connection registry, optionally filtered " +
         "by key prefix (e.g. 'alphasnap.'). Each entry reports type, host, port, database, treatAsRemote, " +
-        "the gate's classification of the resolved host (local | remote | unresolvable), and which tools " +
-        "are permitted against it. Never returns user names or passwords. Makes no database connection. " +
+        "treatAsShared, the gate's classification (local | shared | remote | unresolvable), and which " +
+        "tools are permitted against it. A shared key is a shared dev database: reads, writes, procs and " +
+        "scripts are allowed, but destructive DDL (DROP, TRUNCATE, rename, ...) is refused best-effort. Never returns user names or passwords. Makes no database connection. " +
         "Use this when a repo's CLAUDE.md key is reported as not defined, or to confirm what a key allows " +
         "before calling it. Keys are pass-through values for the `connection` input of every other tool. " +
         "Keys follow client.database.env (e.g. alphalocates.crm.local); each repo's CLAUDE.md lists its " +
@@ -45,12 +46,17 @@ export function registerListConnectionsTools(server: McpServer, deps: ToolDeps):
             port: entry.connection.port,
             database: entry.connection.database,
             treatAsRemote: entry.treatAsRemote,
+            treatAsShared: entry.treatAsShared,
           };
           try {
-            const gate = evaluateTargetGate(await resolveTarget(entry.connection.host), entry.treatAsRemote);
+            const gate = evaluateTargetGate(
+              await resolveTarget(entry.connection.host),
+              entry.treatAsRemote,
+              entry.treatAsShared
+            );
             return {
               ...base,
-              classification: gate.isLocal ? "local" : "remote",
+              classification: gate.classification,
               permittedTools: TOOL_NAMES.filter((t) => isToolAllowed(gate, t, deps.config.remoteTargetPolicy)),
             };
           } catch {

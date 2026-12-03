@@ -22,12 +22,12 @@ npm run dev         # run the server from source over stdio
 Every tool takes a `connection` key and works against either engine — the key's registry entry picks the engine (see *Engine differences* below for what varies).
 
 - **`execute_query`** — read-only `SELECT`. Works against local or remote targets (remote per `REMOTE_TARGET_POLICY`). Statements are tokenized by a real, dialect-aware lexer (not a substring/regex match) and rejected if they contain a write- or admin-shaped keyword as a real token outside comments or string/identifier literals — the blocked keyword set differs per engine (see *Engine differences*). Fails closed — an unquoted identifier matching a blocked keyword is rejected too (quote it to escape: bracket-quote on SQL Server, e.g. `AS [exec]`; double-quote on Postgres, e.g. `AS "set"`).
-- **`execute_command`** — `INSERT`/`UPDATE`/`DELETE`/DDL. **Local-only, no exceptions.** Runs inside a transaction: committed on success, rolled back on failure with no partial changes (unless the statement is one the engine can't run inside a transaction at all — the error says so explicitly rather than claiming a clean rollback that didn't happen).
-- **`execute_stored_procedure`** — named stored procedure (SQL Server) or function/procedure (Postgres) + params. **Local-only, no exceptions** — a routine's effects can't be statically classified, so it's always treated as a write. Same transactional/rollback semantics as `execute_command`.
-- **`execute_local_script`** — runs a full SQL script from a local file path (e.g. a large `schema.sql`) instead of an inline string, so big scripts don't have to be pasted as a tool-call argument. Batching is engine-specific (see *Engine differences*), and all batches run inside a single transaction by default — all-or-nothing. On failure, the error names the exact failing batch (index and source line range) and states whether the rollback actually succeeded. **Local-only, no exceptions**, and not statement-sanitized — only point it at a trusted, project-owned script.
+- **`execute_command`** — `INSERT`/`UPDATE`/`DELETE`/DDL. **Local or shared targets only; never remote.** On a shared target the statement is checked against a best-effort destructive-DDL deny-list first (see *Permission gate*). Runs inside a transaction: committed on success, rolled back on failure with no partial changes (unless the statement is one the engine can't run inside a transaction at all — the error says so explicitly rather than claiming a clean rollback that didn't happen).
+- **`execute_stored_procedure`** — named stored procedure (SQL Server) or function/procedure (Postgres) + params. **Local or shared targets only; never remote** — a routine's effects can't be statically classified, so it's always treated as a write (and on a shared target it runs unchecked). Same transactional/rollback semantics as `execute_command`.
+- **`execute_local_script`** — runs a full SQL script from a local file path (e.g. a large `schema.sql`) instead of an inline string, so big scripts don't have to be pasted as a tool-call argument. Batching is engine-specific (see *Engine differences*), and all batches run inside a single transaction by default — all-or-nothing. On failure, the error names the exact failing batch (index and source line range) and states whether the rollback actually succeeded. **Local or shared targets only; never remote.** Not statement-sanitized on a local target — only point it at a trusted, project-owned script; on a shared target the whole script is checked against the destructive-DDL deny-list before any batch runs.
 - **`list_objects`** — lists tables, views, and stored procedures/functions (optionally filtered to one schema). Read-only, same remote policy as `execute_query`.
 - **`describe_object`** — describes a single table/view (columns, primary key, foreign keys, indexes) or routine (parameter signature) by name. The intended way to learn a routine's parameters before calling `execute_stored_procedure`, since `EXEC`-based introspection is blocked by the sanitizer. If the name is ambiguous across schemas, the call fails with the qualified candidates rather than guessing. Read-only, same remote policy as `execute_query`.
-- **`list_connections`** - lists the keys in your connection registry (optionally by prefix) with host, database, local/remote classification, and permitted tools. Never returns credentials; makes no database connection.
+- **`list_connections`** - lists the keys in your connection registry (optionally by prefix) with host, database, local/shared/remote classification, and permitted tools. Never returns credentials; makes no database connection.
 
 There is no separate seed or reset tool — seed/reset your local dev database with ordinary `execute_command` calls.
 
@@ -43,7 +43,7 @@ There is no separate seed or reset tool — seed/reset your local dev database w
 
 ## Safety model in one line
 
-`execute_query`, `list_objects`, and `describe_object` may run anywhere; `execute_command`, `execute_stored_procedure`, and `execute_local_script` run **only** when the resolved connection target is local (localhost / loopback / RFC 1918 private range) — never remote, regardless of configuration. See `CLAUDE.md` → *Permission Gate*.
+`execute_query`, `list_objects`, and `describe_object` may run anywhere; `execute_command`, `execute_stored_procedure`, and `execute_local_script` run **only** when the resolved connection target is local (localhost / loopback / RFC 1918 private range) or marked `treatAsShared` — never remote, regardless of configuration. See `CLAUDE.md` → *Permission Gate*.
 
 ## Registering with Claude Code
 
@@ -80,7 +80,8 @@ alphasnap.crm.local.password="your-local-dev-password"
 | `database` | yes | Database name to connect to. |
 | `user` | yes | Login name. |
 | `password` | yes | Quote it if it contains `#`. |
-| `treatAsRemote` | no | `true` forces the gate to treat the target as remote even if it resolves to a private IP (e.g. production over VPN). Can only tighten the gate. Default `false`. |
+| `treatAsRemote` | no | `true` forces the gate to treat the target as remote even if it resolves to a private IP (e.g. production over VPN). Default `false`. |
+| `treatAsShared` | no | `true` classifies the target as `shared` (a shared dev database) whatever it resolves to: reads, writes, procs and scripts permitted; destructive DDL refused best-effort. Mutually exclusive with `treatAsRemote`. Default `false`. |
 
 - **Keys are the team contract.** The key (`alphasnap.crm.local`) is the same for every developer and is documented in each consuming repo's `CLAUDE.md` (template: [`references/consumer-claude-md-template.md`](references/consumer-claude-md-template.md)). The values are per machine.
 - Every tool takes the key as its `connection` input. `list_connections` shows what's defined (never credentials).
@@ -98,12 +99,12 @@ alphasnap.crm.local.password="your-local-dev-password"
 Read from this repo's root, never from the directory Claude Code launches the server in.
 
 - `MCP_TRANSPORT` - transport mode (stdio only).
-- `REMOTE_TARGET_POLICY` - `read-only` (default; permits the read-class tools against remote targets) or `deny` (blocks them remotely too). Never affects `execute_command`/`execute_stored_procedure`/`execute_local_script` - those are local-only unconditionally.
+- `REMOTE_TARGET_POLICY` - `read-only` (default; permits the read-class tools against remote targets and every tool against shared targets) or `deny` (blocks every tool against remote and shared targets). `execute_command`/`execute_stored_procedure`/`execute_local_script` never run against a remote target, whatever this is set to.
 - `DB_CONNECTIONS_PATH` - optional registry location (absolute, or relative to this repo's root).
 
 ### Permission gate
 
-Writes are gated on the **resolved connection target**, not the key's name or request origin: `localhost`, loopback, or an RFC 1918 private range resolves to local; anything else is remote. A key named `.local` that points at a public host is remote. `execute_command`, `execute_stored_procedure`, and `execute_local_script` run only against a local target - no override, no per-request confirmation, no allowlist. `treatAsRemote=true` can only make a connection stricter. See `CLAUDE.md` -> *Permission Gate* for the full rationale.
+Writes are gated on the **resolved connection target**, not the key's name or request origin: `localhost`, loopback, or an RFC 1918 private range resolves to local; anything else is remote. A key named `.local` that points at a public host is remote. `execute_command`, `execute_stored_procedure`, and `execute_local_script` run only against a local or shared target - never remote, no per-request confirmation, no allowlist. `treatAsRemote=true` forces remote. `treatAsShared=true` forces a restricted write tier for a shared dev database: everything is allowed except command/script text containing destructive DDL (SQL Server: `DROP TRUNCATE DATABASE RESTORE SWITCH DISABLE SP_RENAME GRANT REVOKE DENY DBCC SHUTDOWN KILL RECONFIGURE`; Postgres: `DROP TRUNCATE DATABASE RENAME DETACH DISABLE REASSIGN GRANT REVOKE PG_TERMINATE_BACKEND PG_CANCEL_BACKEND`). That check is best-effort: dynamic SQL, routine bodies and cross-database names are not inspected, so pair it with a DDL trigger (SQL Server) or `sql_drop` event trigger (Postgres) on the shared database if you need a hard stop. See `CLAUDE.md` -> *Permission Gate* for the full rationale.
 
 ### Secrets
 

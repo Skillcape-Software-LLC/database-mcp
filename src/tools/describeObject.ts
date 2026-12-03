@@ -14,12 +14,16 @@ export function registerDescribeObjectTools(server: McpServer, deps: ToolDeps): 
         "'identity' covers both GENERATED ... AS IDENTITY columns and serial-defaulted columns. For a " +
         "routine, returns its parameter signature (name/type/output/has-default) — this is the " +
         "intended way to learn a routine's parameters before calling it with execute_stored_procedure, " +
-        "since EXEC-based introspection (sp_help, etc.) is blocked by the query sanitizer. If 'schema' " +
+        "since EXEC-based introspection (sp_help, etc.) is blocked by the query sanitizer. For a view " +
+        "or routine it also returns `definition`, the saved source (the CREATE VIEW / CREATE PROCEDURE " +
+        "text on SQL Server, pg_get_viewdef / pg_get_functiondef on Postgres); it is absent when the " +
+        "engine withholds it (encrypted module, or no VIEW DEFINITION permission). If 'schema' " +
         "is omitted and the name matches objects in multiple schemas, the call fails with an error " +
         "listing the qualified candidates rather than guessing — pass 'schema' to disambiguate; on " +
         "Postgres this ambiguity error also fires for a routine overloaded within a single schema, " +
         "since 'schema' alone cannot disambiguate that case. Read-only — permitted against local or " +
-        "remote targets, remote behavior controlled by REMOTE_TARGET_POLICY, same as execute_query.",
+        "remote targets, remote behavior controlled by REMOTE_TARGET_POLICY, same as execute_query; " +
+        "shared targets are permitted unless REMOTE_TARGET_POLICY=deny.",
       inputSchema: {
         connection: connectionKeySchema,
         name: z.string(),

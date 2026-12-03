@@ -380,6 +380,17 @@ export class SqlServerAdapter implements DatabaseAdapter {
     const target = candidates[0];
     const kind = OBJECT_TYPE_CODES[target.objType.trim()];
 
+    // OBJECT_DEFINITION returns NULL for a table, an encrypted module, or a caller without
+    // VIEW DEFINITION; any of those leaves `definition` absent rather than failing the describe.
+    let definition: string | undefined;
+    if (kind === "view" || kind === "procedure") {
+      const defRows = await this.queryCatalog<{ def: string | null }>(
+        `SELECT OBJECT_DEFINITION(@objectId) AS def`,
+        { "@objectId": target.objectId }
+      );
+      definition = defRows[0]?.def ?? undefined;
+    }
+
     if (kind === "procedure") {
       const parameters = await this.queryCatalog<{
         paramName: string;
@@ -405,6 +416,7 @@ export class SqlServerAdapter implements DatabaseAdapter {
           output: p.isOutput,
           hasDefault: p.hasDefault,
         })),
+        ...(definition !== undefined ? { definition } : {}),
       };
     }
 
@@ -504,6 +516,7 @@ export class SqlServerAdapter implements DatabaseAdapter {
       primaryKey: primaryKeyRows.map((r) => r.colName),
       foreignKeys,
       indexes,
+      ...(definition !== undefined ? { definition } : {}),
     };
   }
 }
